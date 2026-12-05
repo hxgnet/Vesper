@@ -45,6 +45,8 @@ const els = {
   fileInput: $('#fileInput'),
   viewer: $('#viewer'),
   viewerBody: $('#viewerBody'),
+  viewerHead: $('#viewerHead'),
+  viewerHint: $('#viewerHint'),
   viewerClose: $('#viewerClose'),
   input: $('#input'),
   sendBtn: $('#sendBtn'),
@@ -60,6 +62,7 @@ const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 const consuming = new Set();
 let toastTimer = null;
 let viewerObjectUrl = null;
+let pendingUploadKind = 'image';
 
 /* ---------- 渲染 ---------- */
 
@@ -199,16 +202,24 @@ function memberInitial(state, userId) {
 
 /* ---------- 阅后即焚媒体 ---------- */
 
+function isMediaKind(kind) {
+  return ['image', 'file', 'link', 'image_keep', 'file_keep', 'link_keep'].includes(kind);
+}
+
+function isKeepKind(kind) {
+  return kind.endsWith('_keep');
+}
+
 function mediaLabel(msg) {
-  if (msg.kind === 'image') return '图片';
-  if (msg.kind === 'file') return '文件';
-  if (msg.kind === 'link') return '链接';
+  if (msg.kind.startsWith('image')) return '图片';
+  if (msg.kind.startsWith('file')) return '文件';
+  if (msg.kind.startsWith('link')) return '链接';
   return '内容';
 }
 
 function previewOf(msg) {
   if (!msg) return '';
-  if (msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'link') {
+  if (isMediaKind(msg.kind)) {
     return `[${mediaLabel(msg)}] ${msg.content.slice(0, 60)}`;
   }
   return msg.content.slice(0, 80);
@@ -268,8 +279,9 @@ async function sendMediaFile(file, kind) {
     return;
   }
 
+  const keep = isKeepKind(kind);
   let prepared = file;
-  if (kind === 'image') prepared = await prepareImage(file);
+  if (kind.startsWith('image')) prepared = await prepareImage(file);
   if (prepared.size > MAX_MEDIA_BYTES) {
     toast('图片压缩后仍超过 3MB，请换一张');
     return;
@@ -280,7 +292,7 @@ async function sendMediaFile(file, kind) {
     const base64 = await fileToBase64(prepared);
     await store.sendMedia({
       kind,
-      fileName: prepared.name || (kind === 'image' ? 'image.jpg' : '文件'),
+      fileName: prepared.name || (kind.startsWith('image') ? 'image.jpg' : '文件'),
       mime: prepared.type || 'application/octet-stream',
       base64,
       replyTo: replyTarget?.id ?? null,
@@ -289,27 +301,32 @@ async function sendMediaFile(file, kind) {
     clearReply();
     pendingMentions = [];
     syncSendState();
-    toast('已发送，打开一次后自动销毁');
+    toast(keep ? '已发送，内容会长期保留' : '已发送，打开一次后自动销毁');
   } catch (err) {
     toast(friendlyError(err));
   }
 }
 
-async function sendLinkFromPrompt() {
+async function sendLinkFromPrompt(persist = false) {
   if (!store.state.room) return;
-  const url = prompt('粘贴视频或网页链接（仅可查看一次）');
+  const url = prompt(
+    persist ? '粘贴视频或网页链接（长期有效）' : '粘贴视频或网页链接（仅可查看一次）'
+  );
   if (!url) return;
 
+  const payload = {
+    url: url.trim(),
+    replyTo: replyTarget?.id ?? null,
+    mentions: pendingMentions.slice(),
+  };
+
   try {
-    await store.sendLink({
-      url: url.trim(),
-      replyTo: replyTarget?.id ?? null,
-      mentions: pendingMentions.slice(),
-    });
+    if (persist) await store.sendPersistentLink(payload);
+    else await store.sendLink(payload);
     clearReply();
     pendingMentions = [];
     syncSendState();
-    toast('链接已发送，打开一次后自动销毁');
+    toast(persist ? '链接已发送，长期有效' : '链接已发送，打开一次后自动销毁');
   } catch (err) {
     toast(friendlyError(err));
   }
@@ -317,12 +334,15 @@ async function sendLinkFromPrompt() {
 
 async function openMedia(msg) {
   if (!msg || consuming.has(msg.id)) return;
-  if (!confirm('打开后内容会立即销毁，且只能查看一次。确定打开？')) return;
+  const keep = isKeepKind(msg.kind);
+  if (!keep && !confirm('打开后内容会立即销毁，且只能查看一次。确定打开？')) return;
 
   consuming.add(msg.id);
   try {
-    const data = await store.consumeMessage(msg.id);
-    showViewer(data);
+    const data = keep
+      ? await store.fetchMedia(msg.id)
+      : await store.consumeMessage(msg.id);
+    showViewer(data, !keep);
   } catch (err) {
     toast(friendlyError(err));
   } finally {
@@ -330,9 +350,15 @@ async function openMedia(msg) {
   }
 }
 
-function showViewer(data) {
+function showViewer(data, ephemeral) {
   closeViewer();
   if (!data) return;
+
+  els.viewerHead.textContent = ephemeral ? '阅后即焚 · 仅可查看一次' : '媒体内容 · 长期有效';
+  els.viewerHead.classList.toggle('viewer__head--keep', !ephemeral);
+  els.viewerHint.textContent = ephemeral
+    ? '内容已从服务器删除，关闭后无法再次查看。'
+    : '内容会保留在聊天中，关闭后可以再次打开。';
 
   const body = els.viewerBody;
   body.replaceChildren();
@@ -346,7 +372,7 @@ function showViewer(data) {
     a.textContent = '打开链接';
     a.addEventListener('click', closeViewer);
     body.append(a);
-  } else if (data.kind === 'image') {
+  } else if (data.kind.startsWith('image')) {
     const img = document.createElement('img');
     img.className = 'viewer__media';
     img.alt = data.file_name || '图片';
@@ -439,7 +465,17 @@ function createMessageEl(state, msg) {
   }
 
   let bubble;
-  if (msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'link') {
+  if (msg.kind === 'link_keep') {
+    bubble = document.createElement('div');
+    bubble.className = 'msg__bubble';
+    const a = document.createElement('a');
+    a.className = 'msg__link';
+    a.href = msg.content;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = msg.content;
+    bubble.append(a);
+  } else if (isMediaKind(msg.kind)) {
     bubble = document.createElement('button');
     bubble.type = 'button';
     bubble.className = 'msg__bubble msg__media';
@@ -447,15 +483,19 @@ function createMessageEl(state, msg) {
 
     const title = document.createElement('span');
     title.className = 'msg__media-title';
-    title.textContent = msg.kind === 'image' ? '图片' : msg.kind === 'file' ? '文件' : '视频链接';
+    title.textContent = msg.kind.startsWith('image')
+      ? '图片'
+      : msg.kind.startsWith('file')
+        ? '文件'
+        : '视频链接';
 
     const sub = document.createElement('span');
     sub.className = 'msg__media-sub';
-    sub.textContent = msg.kind === 'link' ? linkHost(msg.content) : msg.content;
+    sub.textContent = msg.kind.startsWith('link') ? linkHost(msg.content) : msg.content;
 
     const tip = document.createElement('span');
     tip.className = 'msg__media-tip';
-    tip.textContent = '点击查看 · 仅一次';
+    tip.textContent = isKeepKind(msg.kind) ? '点击查看 · 长期有效' : '点击查看 · 仅一次';
 
     bubble.append(title, sub, tip);
   } else {
@@ -609,6 +649,8 @@ function friendlyError(err) {
     INVALID_URL: '链接必须以 http:// 或 https:// 开头',
     INVALID_KIND: '不支持的消息类型',
     INVALID_REPLY: '引用的消息已失效',
+    NOT_PERSISTENT: '该内容不是长期媒体',
+    NOT_CONSUMABLE: '该内容不支持直接打开',
   };
   for (const key of Object.keys(map)) {
     if (message.includes(key)) return map[key];
@@ -830,21 +872,29 @@ function bindEvents() {
     if (!btn) return;
     els.attachMenu.hidden = true;
     const action = btn.dataset.action;
-    if (action === 'image') els.imageInput.click();
-    else if (action === 'file') els.fileInput.click();
-    else if (action === 'link') sendLinkFromPrompt();
+    if (action.startsWith('image')) {
+      pendingUploadKind = action;
+      els.imageInput.click();
+    } else if (action.startsWith('file')) {
+      pendingUploadKind = action;
+      els.fileInput.click();
+    } else if (action === 'link') {
+      sendLinkFromPrompt(false);
+    } else if (action === 'link_keep') {
+      sendLinkFromPrompt(true);
+    }
   });
 
   els.imageInput.addEventListener('change', () => {
     const file = els.imageInput.files?.[0];
     els.imageInput.value = '';
-    if (file) sendMediaFile(file, 'image');
+    if (file) sendMediaFile(file, pendingUploadKind);
   });
 
   els.fileInput.addEventListener('change', () => {
     const file = els.fileInput.files?.[0];
     els.fileInput.value = '';
-    if (file) sendMediaFile(file, 'file');
+    if (file) sendMediaFile(file, pendingUploadKind);
   });
 
   els.viewerClose.addEventListener('click', closeViewer);
@@ -885,8 +935,7 @@ async function init() {
   document.title = config.appName;
 
   const savedTheme = localStorage.getItem(THEME_KEY);
-  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
-  applyTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
+  applyTheme(savedTheme || 'dark');
 
   store.subscribe(render);
   bindEvents();

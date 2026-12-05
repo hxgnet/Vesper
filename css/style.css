@@ -1,34 +1,46 @@
 :root {
-  --bg: #eef1f6;
-  --panel: #ffffff;
-  --panel-2: #f7f8fb;
-  --text: #16181d;
-  --muted: #7a8291;
-  --line: #e3e7ee;
-  --accent: #4f7cff;
-  --accent-soft: #e8eeff;
+  --bg: #14171d;
+  --panel: #1b1f27;
+  --panel-2: #222733;
+  --text: #e7eaf1;
+  --muted: #8d95a6;
+  --line: #2b313d;
+  --accent: #6d93ff;
+  --accent-soft: #253047;
   --bubble-user: #4f7cff;
   --bubble-user-text: #ffffff;
-  --bubble-bot: #ffffff;
-  --danger: #e5484d;
-  --shadow: 0 10px 30px rgba(20, 30, 60, 0.08);
+  --bubble-bot: #1b1f27;
+  --danger: #ff6369;
+  --shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
   --radius: 14px;
 }
 
 :root[data-theme='dark'] {
-  --bg: #0e1014;
-  --panel: #151821;
-  --panel-2: #1b1f2a;
-  --text: #eceff5;
-  --muted: #8a93a5;
-  --line: #262b38;
+  --bg: #08090c;
+  --panel: #0e1015;
+  --panel-2: #151922;
+  --text: #e9ecf3;
+  --muted: #79828f;
+  --line: #22262f;
   --accent: #6d93ff;
-  --accent-soft: #232c44;
-  --bubble-user: #4f7cff;
+  --accent-soft: #1a2234;
+  --bubble-user: #4468e0;
   --bubble-user-text: #ffffff;
-  --bubble-bot: #1b1f2a;
+  --bubble-bot: #141821;
   --danger: #ff6369;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] body {
+  background:
+    radial-gradient(900px 520px at 12% -8%, rgba(79, 124, 255, 0.1), transparent 60%),
+    radial-gradient(760px 480px at 105% 6%, rgba(130, 86, 255, 0.08), transparent 55%),
+    var(--bg);
+}
+
+:root[data-theme='dark'] .topbar {
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(10px);
 }
 
 * {
@@ -636,6 +648,12 @@ button {
   left: 70px;
 }
 
+.picker__label {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 /* ---------- 阅后即焚媒体 ---------- */
 .msg__media {
   display: flex;
@@ -660,6 +678,12 @@ button {
   margin-top: 4px;
   font-size: 11px;
   opacity: 0.7;
+}
+
+.msg__link {
+  color: inherit;
+  text-decoration: underline;
+  word-break: break-all;
 }
 
 .viewer {
@@ -692,6 +716,10 @@ button {
   font-size: 13px;
   font-weight: 600;
   color: var(--danger);
+}
+
+.viewer__head--keep {
+  color: var(--accent);
 }
 
 .viewer__body {

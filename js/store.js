@@ -232,6 +232,34 @@ export class RoomStore {
     return msg;
   }
 
+  async sendPersistentLink({ url, replyTo = null, mentions = [] }) {
+    const room = this.state.room;
+    if (!room || !this.state.user) return null;
+
+    const { data, error } = await this.client.rpc('send_persistent_link', {
+      p_room: room.id,
+      p_url: url,
+      p_reply_to: replyTo,
+      p_mentions: mentions,
+    });
+    if (error) throw error;
+
+    const msg = normalizeRoom(data);
+    if (msg && !this.state.messages.some((m) => m.id === msg.id)) {
+      this.state.messages.push(msg);
+      this.#emit();
+    }
+    return msg;
+  }
+
+  async fetchMedia(messageId) {
+    const { data, error } = await this.client.rpc('fetch_media', {
+      p_message: messageId,
+    });
+    if (error) throw error;
+    return data;
+  }
+
   async consumeMessage(messageId) {
     const { data, error } = await this.client.rpc('consume_message', {
       p_message: messageId,

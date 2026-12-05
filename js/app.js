@@ -59,7 +59,7 @@ let lastRoomId = null;
 let lastMessageCount = 0;
 let lastNoticeAt = 0;
 let uiLobbyMessage = { text: '', error: false };
-const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 const consuming = new Set();
 let toastTimer = null;
 let viewerObjectUrl = null;
@@ -323,7 +323,7 @@ async function prepareImage(file) {
 async function sendMediaFile(file, kind) {
   if (!store.state.room) return;
   if (file.size > MAX_MEDIA_BYTES) {
-    toast('文件不能超过 3MB');
+    toast('文件不能超过 25MB');
     return;
   }
 
@@ -331,7 +331,7 @@ async function sendMediaFile(file, kind) {
   let prepared = file;
   if (kind.startsWith('image')) prepared = await prepareImage(file);
   if (prepared.size > MAX_MEDIA_BYTES) {
-    toast('图片压缩后仍超过 3MB，请换一张');
+    toast('图片压缩后仍超过 25MB，请换一张');
     return;
   }
 
@@ -694,7 +694,7 @@ function friendlyError(err) {
     NOT_OWNER: '只有创建者可以结束聊天',
     NOT_AUTHENTICATED: '登录状态已失效，请重新登录',
     MESSAGE_GONE: '内容已被查看并销毁',
-    FILE_TOO_LARGE: '文件不能超过 3MB',
+    FILE_TOO_LARGE: '文件不能超过 25MB',
     EMPTY_FILE: '文件为空',
     INVALID_URL: '链接必须以 http:// 或 https:// 开头',
     INVALID_KIND: '不支持的消息类型',

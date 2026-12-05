@@ -12,10 +12,15 @@ create table if not exists public.media_blobs (
   room_id uuid not null references public.rooms (id) on delete cascade,
   mime text not null,
   file_name text not null,
-  byte_size int not null check (byte_size > 0 and byte_size <= 3145728),
+  byte_size int not null check (byte_size > 0 and byte_size <= 26214400),
   data bytea not null,
   created_at timestamptz not null default now()
 );
+
+-- 已存在的表需要放宽大小限制（25MB）
+alter table public.media_blobs drop constraint if exists media_blobs_byte_size_check;
+alter table public.media_blobs add constraint media_blobs_byte_size_check
+  check (byte_size > 0 and byte_size <= 26214400);
 
 alter table public.media_blobs enable row level security;
 revoke all on public.media_blobs from anon, authenticated;
@@ -29,7 +34,7 @@ create policy "messages_insert_member" on public.messages
     and kind in ('text', 'screenshot')
   );
 
--- 4. 发送图片 / 文件（base64，最大 3MB）
+-- 4. 发送图片 / 文件（base64，最大 25MB）
 create or replace function public.send_media(
   p_room uuid,
   p_kind text,
@@ -43,6 +48,7 @@ returns public.messages
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '180s'
 as $$
 declare
   v_msg public.messages;
@@ -69,7 +75,7 @@ begin
   if v_size = 0 then
     raise exception 'EMPTY_FILE';
   end if;
-  if v_size > 3145728 then
+  if v_size > 26214400 then
     raise exception 'FILE_TOO_LARGE';
   end if;
 
@@ -182,6 +188,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '180s'
 as $$
 declare
   v_msg public.messages;
@@ -223,6 +230,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '180s'
 as $$
 declare
   v_msg public.messages;

@@ -234,6 +234,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '180s'
 as $$
 declare
   v public.archive_media;

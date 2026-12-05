@@ -42,7 +42,13 @@ export class RoomStore {
   async init() {
     const { data } = await this.client.auth.getSession();
     this.state.user = data.session?.user ?? null;
-    if (this.state.user) await this.loadRooms();
+    if (this.state.user) {
+      this.client.rpc('mark_signed_in').then(
+        () => {},
+        () => {}
+      );
+      await this.loadRooms();
+    }
     this.state.ready = true;
     this.#emit();
 
@@ -51,6 +57,12 @@ export class RoomStore {
       this.state.user = session?.user ?? null;
       this.state.error = null;
       if (this.state.user) {
+        if (event === 'SIGNED_IN') {
+          this.client.rpc('mark_signed_in').then(
+            () => {},
+            () => {}
+          );
+        }
         await this.loadRooms();
       } else {
         this._teardownRoom();
@@ -73,6 +85,11 @@ export class RoomStore {
 
   async signOut() {
     this._teardownRoom();
+    try {
+      await this.client.rpc('mark_signed_out');
+    } catch {
+      // 记录失败不影响退出登录
+    }
     await this.client.auth.signOut();
   }
 

@@ -56,6 +56,15 @@
 
       <main class="admin__main">
         <div class="admin__roommeta" id="adminRoomMeta">选择左侧聊天查看归档记录</div>
+        <div class="admin__toolbar" id="adminToolbar" hidden>
+          <label class="admin__check">
+            <input type="checkbox" id="adminSelectAll" />
+            全选
+          </label>
+          <span class="admin__selcount" id="adminSelCount">已选 0 条</span>
+          <button class="admin-linkbtn" id="adminExportBtn" type="button" disabled>导出选中</button>
+          <button class="admin-linkbtn admin-linkbtn--danger" id="adminDeleteSelBtn" type="button" disabled>删除选中</button>
+        </div>
         <div class="admin__messages" id="adminMessages"></div>
       </main>
     </div>

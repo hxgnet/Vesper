@@ -289,11 +289,36 @@ begin
 end;
 $$;
 
+-- 批量删除选中的归档记录，返回删除的消息条数
+create or replace function public.admin_delete_messages(p_ids uuid[])
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count int := 0;
+begin
+  if not public.is_admin() then
+    raise exception 'FORBIDDEN';
+  end if;
+  if p_ids is null or cardinality(p_ids) = 0 then
+    return 0;
+  end if;
+
+  delete from public.archive_media where message_id = any(p_ids);
+  delete from public.archive_messages where message_id = any(p_ids);
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
 revoke all on function public.is_admin() from public;
 revoke all on function public.admin_list_rooms(text, int) from public;
 revoke all on function public.admin_list_messages(uuid, int) from public;
 revoke all on function public.admin_get_media(uuid) from public;
 revoke all on function public.admin_delete_message(uuid) from public;
+revoke all on function public.admin_delete_messages(uuid[]) from public;
 revoke all on function public.admin_delete_room(uuid) from public;
 
 grant execute on function public.is_admin() to authenticated;
@@ -301,8 +326,28 @@ grant execute on function public.admin_list_rooms(text, int) to authenticated;
 grant execute on function public.admin_list_messages(uuid, int) to authenticated;
 grant execute on function public.admin_get_media(uuid) to authenticated;
 grant execute on function public.admin_delete_message(uuid) to authenticated;
+grant execute on function public.admin_delete_messages(uuid[]) to authenticated;
 grant execute on function public.admin_delete_room(uuid) to authenticated;
 
 revoke all on function public.archive_room_row() from public;
 revoke all on function public.archive_message_row() from public;
 revoke all on function public.archive_media_row() from public;
+
+-- 每天低峰期回收归档表空间，让管理员删除后的媒体真正释放磁盘
+select cron.unschedule('vesper-vacuum-archive-media')
+where exists (select 1 from cron.job where jobname = 'vesper-vacuum-archive-media');
+
+select cron.unschedule('vesper-vacuum-archive-messages')
+where exists (select 1 from cron.job where jobname = 'vesper-vacuum-archive-messages');
+
+select cron.schedule(
+  'vesper-vacuum-archive-media',
+  '15 3 * * *',
+  $$vacuum public.archive_media;$$
+);
+
+select cron.schedule(
+  'vesper-vacuum-archive-messages',
+  '20 3 * * *',
+  $$vacuum public.archive_messages;$$
+);

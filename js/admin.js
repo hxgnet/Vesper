@@ -20,6 +20,11 @@ const els = {
   roomList: $('#adminRoomList'),
   roomMeta: $('#adminRoomMeta'),
   messages: $('#adminMessages'),
+  toolbar: $('#adminToolbar'),
+  selectAll: $('#adminSelectAll'),
+  selCount: $('#adminSelCount'),
+  exportBtn: $('#adminExportBtn'),
+  deleteSelBtn: $('#adminDeleteSelBtn'),
   viewer: $('#adminViewer'),
   viewerHead: $('#adminViewerHead'),
   viewerBody: $('#adminViewerBody'),
@@ -27,7 +32,7 @@ const els = {
   viewerClose: $('#adminViewerClose'),
 };
 
-let state = { user: null, rooms: [], room: null, messages: [] };
+let state = { user: null, rooms: [], room: null, messages: [], selected: new Set() };
 let objectUrl = null;
 
 function setAuthMsg(text, isError = false) {
@@ -126,10 +131,11 @@ async function enter(user) {
 async function logout() {
   closeViewer();
   await supabase.auth.signOut();
-  state = { user: null, rooms: [], room: null, messages: [] };
+  state = { user: null, rooms: [], room: null, messages: [], selected: new Set() };
   els.roomList.replaceChildren();
   els.messages.replaceChildren();
   els.roomMeta.textContent = '选择左侧聊天查看归档记录';
+  renderToolbar();
   showAuth();
 }
 
@@ -220,7 +226,9 @@ function renderRoomMeta() {
 function clearRoom() {
   state.room = null;
   state.messages = [];
+  state.selected.clear();
   els.messages.replaceChildren();
+  renderToolbar();
   renderRoomMeta();
 }
 
@@ -229,8 +237,10 @@ function clearRoom() {
 async function openRoom(room) {
   state.room = room;
   state.messages = [];
+  state.selected.clear();
   renderRooms();
   renderRoomMeta();
+  renderToolbar();
   els.messages.replaceChildren();
 
   const { data, error } = await supabase.rpc('admin_list_messages', {
@@ -258,6 +268,7 @@ function renderMessages() {
     p.className = 'admin-empty';
     p.textContent = '这个聊天没有归档消息';
     els.messages.append(p);
+    renderToolbar();
     return;
   }
 
@@ -267,6 +278,16 @@ function renderMessages() {
 
     const head = document.createElement('div');
     head.className = 'admin-msg__head';
+
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'admin-msg__check';
+    check.checked = state.selected.has(msg.message_id);
+    check.addEventListener('change', () => {
+      if (check.checked) state.selected.add(msg.message_id);
+      else state.selected.delete(msg.message_id);
+      renderToolbar();
+    });
 
     const email = document.createElement('span');
     email.className = 'admin-msg__email';
@@ -279,7 +300,7 @@ function renderMessages() {
     kind.className = 'admin-badge';
     kind.textContent = kindLabel(msg.kind);
 
-    head.append(email, time, kind);
+    head.append(check, email, time, kind);
 
     if (['image', 'file', 'link'].includes(msg.kind)) {
       const eph = document.createElement('span');
@@ -314,6 +335,8 @@ function renderMessages() {
     row.append(head, body, actions);
     els.messages.append(row);
   }
+
+  renderToolbar();
 }
 
 async function viewMedia(messageId) {
@@ -398,6 +421,117 @@ async function deleteRoom(room) {
   await loadRooms();
 }
 
+/* ---------- 选择 / 导出 / 批量删除 ---------- */
+
+function renderToolbar() {
+  if (!state.room) {
+    els.toolbar.hidden = true;
+    return;
+  }
+
+  els.toolbar.hidden = false;
+  const count = state.selected.size;
+  const total = state.messages.length;
+  els.selCount.textContent = `已选 ${count} / ${total} 条`;
+  els.exportBtn.disabled = count === 0;
+  els.deleteSelBtn.disabled = count === 0;
+
+  const all = total > 0 && count === total;
+  els.selectAll.checked = all;
+  els.selectAll.indeterminate = count > 0 && !all;
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportSelected() {
+  const selected = state.messages.filter((m) => state.selected.has(m.message_id));
+  if (!selected.length || !state.room) return;
+
+  const original = els.exportBtn.textContent;
+  els.exportBtn.disabled = true;
+
+  try {
+    const messages = [];
+
+    for (const msg of selected) {
+      const item = { ...msg };
+      if (msg.has_media) {
+        els.exportBtn.textContent = `导出中 ${messages.length + 1}/${selected.length}`;
+        const { data, error } = await supabase.rpc('admin_get_media', {
+          p_message: msg.message_id,
+        });
+        if (error) throw error;
+        item.media = data;
+      }
+      messages.push(item);
+    }
+
+    const payload = {
+      app: config.appName,
+      type: 'vesper-archive-export',
+      exported_at: new Date().toISOString(),
+      exported_by: state.user?.email ?? null,
+      room: {
+        room_id: state.room.room_id,
+        code: state.room.code,
+        owner_email: state.room.owner_email,
+        created_at: state.room.created_at,
+        expires_at: state.room.expires_at,
+      },
+      messages,
+    };
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadBlob(
+      new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+      `vesper-${state.room.code}-${stamp}.json`
+    );
+
+    els.exportBtn.textContent = `已导出 ${messages.length} 条`;
+    setTimeout(() => {
+      els.exportBtn.textContent = original;
+      renderToolbar();
+    }, 1800);
+  } catch (err) {
+    alert(`导出失败：${friendly(err)}`);
+    els.exportBtn.textContent = original;
+    renderToolbar();
+  }
+}
+
+async function deleteSelected() {
+  const ids = [...state.selected];
+  if (!ids.length) return;
+
+  if (!confirm(`删除选中的 ${ids.length} 条归档记录？删除后无法恢复，磁盘空间会在后台回收。`)) {
+    return;
+  }
+
+  els.deleteSelBtn.disabled = true;
+  const { error } = await supabase.rpc('admin_delete_messages', { p_ids: ids });
+  if (error) {
+    alert(friendly(error));
+    renderToolbar();
+    return;
+  }
+
+  state.selected.clear();
+  await loadRooms();
+
+  if (state.room) {
+    const updated = state.rooms.find((r) => r.room_id === state.room.room_id);
+    if (updated) await openRoom(updated);
+    else clearRoom();
+  }
+}
+
 /* ---------- 启动 ---------- */
 
 async function init() {
@@ -414,6 +548,16 @@ async function init() {
       loadRooms();
     }
   });
+  els.selectAll.addEventListener('change', () => {
+    if (els.selectAll.checked) {
+      state.messages.forEach((m) => state.selected.add(m.message_id));
+    } else {
+      state.selected.clear();
+    }
+    renderMessages();
+  });
+  els.exportBtn.addEventListener('click', exportSelected);
+  els.deleteSelBtn.addEventListener('click', deleteSelected);
   els.viewerClose.addEventListener('click', closeViewer);
   els.viewer.addEventListener('click', (e) => {
     if (e.target === els.viewer) closeViewer();

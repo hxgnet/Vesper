@@ -98,12 +98,29 @@
     </div>
 
     <div class="picker" id="mentionPicker" hidden></div>
+    <div class="picker picker--attach" id="attachMenu" hidden>
+      <button class="picker__item" type="button" data-action="image">图片 · 阅后即焚</button>
+      <button class="picker__item" type="button" data-action="file">文件 · 阅后即焚</button>
+      <button class="picker__item" type="button" data-action="link">视频链接 · 阅后即焚</button>
+    </div>
+    <input type="file" id="imageInput" accept="image/*" hidden />
+    <input type="file" id="fileInput" hidden />
 
     <form class="composer" id="composer">
+      <button class="icon-btn" id="attachBtn" type="button" title="图片 / 文件 / 链接" aria-label="发送图片、文件或链接">+</button>
       <button class="icon-btn" id="mentionBtn" type="button" title="提及成员" aria-label="提及成员">@</button>
       <textarea id="input" rows="1" placeholder="输入消息，Enter 发送，Shift + Enter 换行"></textarea>
       <button class="send-btn" id="sendBtn" type="submit" disabled>发送</button>
     </form>
+  </div>
+
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer__box">
+      <div class="viewer__head">阅后即焚 · 仅可查看一次</div>
+      <div class="viewer__body" id="viewerBody"></div>
+      <div class="viewer__hint">内容已从服务器删除，关闭后无法再次查看。</div>
+      <button class="send-btn" id="viewerClose" type="button">关闭</button>
+    </div>
   </div>
 
   <script src="./js/vendor/supabase.js"></script>

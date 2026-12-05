@@ -189,6 +189,60 @@ export class RoomStore {
     return data;
   }
 
+  async sendMedia({ kind, fileName, mime, base64, replyTo = null, mentions = [] }) {
+    const room = this.state.room;
+    if (!room || !this.state.user) return null;
+
+    const { data, error } = await this.client.rpc('send_media', {
+      p_room: room.id,
+      p_kind: kind,
+      p_file_name: fileName,
+      p_mime: mime,
+      p_data_base64: base64,
+      p_reply_to: replyTo,
+      p_mentions: mentions,
+    });
+    if (error) throw error;
+
+    const msg = normalizeRoom(data);
+    if (msg && !this.state.messages.some((m) => m.id === msg.id)) {
+      this.state.messages.push(msg);
+      this.#emit();
+    }
+    return msg;
+  }
+
+  async sendLink({ url, replyTo = null, mentions = [] }) {
+    const room = this.state.room;
+    if (!room || !this.state.user) return null;
+
+    const { data, error } = await this.client.rpc('send_link', {
+      p_room: room.id,
+      p_url: url,
+      p_reply_to: replyTo,
+      p_mentions: mentions,
+    });
+    if (error) throw error;
+
+    const msg = normalizeRoom(data);
+    if (msg && !this.state.messages.some((m) => m.id === msg.id)) {
+      this.state.messages.push(msg);
+      this.#emit();
+    }
+    return msg;
+  }
+
+  async consumeMessage(messageId) {
+    const { data, error } = await this.client.rpc('consume_message', {
+      p_message: messageId,
+    });
+    if (error) throw error;
+
+    this.state.messages = this.state.messages.filter((m) => m.id !== messageId);
+    this.#emit();
+    return data;
+  }
+
   async leaveRoom() {
     const room = this.state.room;
     if (!room) return;

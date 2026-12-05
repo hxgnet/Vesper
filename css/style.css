@@ -632,9 +632,124 @@ button {
   background: var(--panel-2);
 }
 
+.picker--attach {
+  left: 70px;
+}
+
+/* ---------- 阅后即焚媒体 ---------- */
+.msg__media {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.msg__media-title {
+  font-weight: 600;
+}
+
+.msg__media-sub {
+  font-size: 12px;
+  opacity: 0.85;
+  word-break: break-all;
+}
+
+.msg__media-tip {
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 10, 14, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.viewer__box {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.viewer__head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.viewer__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.viewer__media {
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.viewer__file {
+  font-size: 14px;
+  word-break: break-all;
+}
+
+.viewer__hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.viewer__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 110px;
+  z-index: 70;
+  transform: translate(-50%, 10px);
+  opacity: 0;
+  pointer-events: none;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(20, 24, 32, 0.92);
+  color: #fff;
+  font-size: 13px;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast--show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 /* ---------- 截屏防护 ---------- */
 .is-away .messages,
-.is-away .composer {
+.is-away .composer,
+.is-away .viewer__box {
   filter: blur(10px);
   transition: filter 0.15s ease;
 }

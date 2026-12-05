@@ -39,6 +39,13 @@ const els = {
   composer: $('#composer'),
   mentionBtn: $('#mentionBtn'),
   mentionPicker: $('#mentionPicker'),
+  attachBtn: $('#attachBtn'),
+  attachMenu: $('#attachMenu'),
+  imageInput: $('#imageInput'),
+  fileInput: $('#fileInput'),
+  viewer: $('#viewer'),
+  viewerBody: $('#viewerBody'),
+  viewerClose: $('#viewerClose'),
   input: $('#input'),
   sendBtn: $('#sendBtn'),
 };
@@ -49,6 +56,10 @@ let lastRoomId = null;
 let lastMessageCount = 0;
 let lastNoticeAt = 0;
 let uiLobbyMessage = { text: '', error: false };
+const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+const consuming = new Set();
+let toastTimer = null;
+let viewerObjectUrl = null;
 
 /* ---------- 渲染 ---------- */
 
@@ -64,7 +75,11 @@ function render(state) {
   els.auth.hidden = loggedIn;
   els.lobbyView.hidden = !loggedIn || Boolean(state.room);
   els.roomView.hidden = !loggedIn || !state.room;
-  if (!loggedIn) return;
+  if (!loggedIn) {
+    closeViewer();
+    els.attachMenu.hidden = true;
+    return;
+  }
 
   els.lobbyEmail.textContent = state.user.email ?? '';
 
@@ -75,6 +90,8 @@ function render(state) {
       pendingMentions = [];
       clearReply();
       closeMentionPicker();
+      closeViewer();
+      els.attachMenu.hidden = true;
       els.input.value = '';
       autoResize();
       els.input.focus();
@@ -180,6 +197,210 @@ function memberInitial(state, userId) {
   return (member?.display_name || '用').slice(0, 1).toUpperCase();
 }
 
+/* ---------- 阅后即焚媒体 ---------- */
+
+function mediaLabel(msg) {
+  if (msg.kind === 'image') return '图片';
+  if (msg.kind === 'file') return '文件';
+  if (msg.kind === 'link') return '链接';
+  return '内容';
+}
+
+function previewOf(msg) {
+  if (!msg) return '';
+  if (msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'link') {
+    return `[${mediaLabel(msg)}] ${msg.content.slice(0, 60)}`;
+  }
+  return msg.content.slice(0, 80);
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function linkHost(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '链接';
+  }
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function prepareImage(file) {
+  if (!file.type.startsWith('image/')) throw new Error('请选择图片文件');
+  if (file.type === 'image/gif' || file.type === 'image/svg+xml') return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const max = 1600;
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+    bitmap.close?.();
+    if (!blob) return file;
+    const name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+    return new File([blob], name, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
+async function sendMediaFile(file, kind) {
+  if (!store.state.room) return;
+  if (file.size > MAX_MEDIA_BYTES) {
+    toast('文件不能超过 3MB');
+    return;
+  }
+
+  let prepared = file;
+  if (kind === 'image') prepared = await prepareImage(file);
+  if (prepared.size > MAX_MEDIA_BYTES) {
+    toast('图片压缩后仍超过 3MB，请换一张');
+    return;
+  }
+
+  toast('正在上传…');
+  try {
+    const base64 = await fileToBase64(prepared);
+    await store.sendMedia({
+      kind,
+      fileName: prepared.name || (kind === 'image' ? 'image.jpg' : '文件'),
+      mime: prepared.type || 'application/octet-stream',
+      base64,
+      replyTo: replyTarget?.id ?? null,
+      mentions: pendingMentions.slice(),
+    });
+    clearReply();
+    pendingMentions = [];
+    syncSendState();
+    toast('已发送，打开一次后自动销毁');
+  } catch (err) {
+    toast(friendlyError(err));
+  }
+}
+
+async function sendLinkFromPrompt() {
+  if (!store.state.room) return;
+  const url = prompt('粘贴视频或网页链接（仅可查看一次）');
+  if (!url) return;
+
+  try {
+    await store.sendLink({
+      url: url.trim(),
+      replyTo: replyTarget?.id ?? null,
+      mentions: pendingMentions.slice(),
+    });
+    clearReply();
+    pendingMentions = [];
+    syncSendState();
+    toast('链接已发送，打开一次后自动销毁');
+  } catch (err) {
+    toast(friendlyError(err));
+  }
+}
+
+async function openMedia(msg) {
+  if (!msg || consuming.has(msg.id)) return;
+  if (!confirm('打开后内容会立即销毁，且只能查看一次。确定打开？')) return;
+
+  consuming.add(msg.id);
+  try {
+    const data = await store.consumeMessage(msg.id);
+    showViewer(data);
+  } catch (err) {
+    toast(friendlyError(err));
+  } finally {
+    consuming.delete(msg.id);
+  }
+}
+
+function showViewer(data) {
+  closeViewer();
+  if (!data) return;
+
+  const body = els.viewerBody;
+  body.replaceChildren();
+
+  if (data.kind === 'link') {
+    const a = document.createElement('a');
+    a.className = 'send-btn viewer__action';
+    a.href = data.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = '打开链接';
+    a.addEventListener('click', closeViewer);
+    body.append(a);
+  } else if (data.kind === 'image') {
+    const img = document.createElement('img');
+    img.className = 'viewer__media';
+    img.alt = data.file_name || '图片';
+    img.src = `data:${data.mime};base64,${data.data}`;
+    body.append(img);
+  } else {
+    const name = document.createElement('div');
+    name.className = 'viewer__file';
+    name.textContent = `${data.file_name} · ${fmtSize(data.size)}`;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'send-btn viewer__action';
+    btn.textContent = '下载文件';
+    btn.addEventListener('click', () => {
+      const bytes = Uint8Array.from(atob(data.data), (c) => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: data.mime || 'application/octet-stream' });
+      viewerObjectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = viewerObjectUrl;
+      a.download = data.file_name || '文件';
+      a.click();
+      btn.disabled = true;
+      btn.textContent = '已下载';
+    });
+
+    body.append(name, btn);
+  }
+
+  els.viewer.hidden = false;
+}
+
+function closeViewer() {
+  els.viewer.hidden = true;
+  els.viewerBody.replaceChildren();
+  if (viewerObjectUrl) {
+    URL.revokeObjectURL(viewerObjectUrl);
+    viewerObjectUrl = null;
+  }
+}
+
+function toast(text) {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.classList.add('toast--show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('toast--show'), 2600);
+}
+
 function createMessageEl(state, msg) {
   if (msg.kind === 'screenshot') {
     const notice = document.createElement('div');
@@ -212,14 +433,36 @@ function createMessageEl(state, msg) {
     if (original) {
       const quote = document.createElement('div');
       quote.className = 'msg__quote';
-      quote.textContent = `回复 ${nameOf(state, original.user_id)}：${original.content.slice(0, 80)}`;
+      quote.textContent = `回复 ${nameOf(state, original.user_id)}：${previewOf(original)}`;
       body.append(quote);
     }
   }
 
-  const bubble = document.createElement('div');
-  bubble.className = 'msg__bubble';
-  bubble.textContent = msg.content;
+  let bubble;
+  if (msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'link') {
+    bubble = document.createElement('button');
+    bubble.type = 'button';
+    bubble.className = 'msg__bubble msg__media';
+    bubble.dataset.mediaId = msg.id;
+
+    const title = document.createElement('span');
+    title.className = 'msg__media-title';
+    title.textContent = msg.kind === 'image' ? '图片' : msg.kind === 'file' ? '文件' : '视频链接';
+
+    const sub = document.createElement('span');
+    sub.className = 'msg__media-sub';
+    sub.textContent = msg.kind === 'link' ? linkHost(msg.content) : msg.content;
+
+    const tip = document.createElement('span');
+    tip.className = 'msg__media-tip';
+    tip.textContent = '点击查看 · 仅一次';
+
+    bubble.append(title, sub, tip);
+  } else {
+    bubble = document.createElement('div');
+    bubble.className = 'msg__bubble';
+    bubble.textContent = msg.content;
+  }
 
   const meta = document.createElement('div');
   meta.className = 'msg__meta';
@@ -360,6 +603,12 @@ function friendlyError(err) {
     NOT_MEMBER: '你已不在这个聊天中',
     NOT_OWNER: '只有创建者可以结束聊天',
     NOT_AUTHENTICATED: '登录状态已失效，请重新登录',
+    MESSAGE_GONE: '内容已被查看并销毁',
+    FILE_TOO_LARGE: '文件不能超过 3MB',
+    EMPTY_FILE: '文件为空',
+    INVALID_URL: '链接必须以 http:// 或 https:// 开头',
+    INVALID_KIND: '不支持的消息类型',
+    INVALID_REPLY: '引用的消息已失效',
   };
   for (const key of Object.keys(map)) {
     if (message.includes(key)) return map[key];
@@ -554,6 +803,13 @@ function bindEvents() {
   });
 
   els.messages.addEventListener('click', (e) => {
+    const media = e.target.closest('.msg__media');
+    if (media) {
+      const msg = store.state.messages.find((m) => m.id === media.dataset.mediaId);
+      if (msg) openMedia(msg);
+      return;
+    }
+
     const btn = e.target.closest('.msg__reply');
     if (!btn) return;
     const msg = store.state.messages.find((m) => m.id === btn.dataset.id);
@@ -563,6 +819,48 @@ function bindEvents() {
   els.cancelReplyBtn.addEventListener('click', clearReply);
 
   els.mentionBtn.addEventListener('click', toggleMentionPicker);
+
+  els.attachBtn.addEventListener('click', () => {
+    closeMentionPicker();
+    els.attachMenu.hidden = !els.attachMenu.hidden;
+  });
+
+  els.attachMenu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    els.attachMenu.hidden = true;
+    const action = btn.dataset.action;
+    if (action === 'image') els.imageInput.click();
+    else if (action === 'file') els.fileInput.click();
+    else if (action === 'link') sendLinkFromPrompt();
+  });
+
+  els.imageInput.addEventListener('change', () => {
+    const file = els.imageInput.files?.[0];
+    els.imageInput.value = '';
+    if (file) sendMediaFile(file, 'image');
+  });
+
+  els.fileInput.addEventListener('change', () => {
+    const file = els.fileInput.files?.[0];
+    els.fileInput.value = '';
+    if (file) sendMediaFile(file, 'file');
+  });
+
+  els.viewerClose.addEventListener('click', closeViewer);
+  els.viewer.addEventListener('click', (e) => {
+    if (e.target === els.viewer) closeViewer();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (
+      !els.attachMenu.hidden &&
+      !e.target.closest('#attachMenu') &&
+      !e.target.closest('#attachBtn')
+    ) {
+      els.attachMenu.hidden = true;
+    }
+  });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'PrintScreen') {

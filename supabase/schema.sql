@@ -1,6 +1,7 @@
 -- Vesper：临时房间聊天（创建 / 凭 ID 加入 / 实时消息 / 退出即删）
--- 在 Supabase Dashboard → SQL Editor 整段执行一次
+-- 全新安装：先执行本文件，再执行同目录的 media.sql（阅后即焚媒体）
 
+drop table if exists public.media_blobs cascade;
 drop table if exists public.messages cascade;
 drop table if exists public.room_members cascade;
 drop table if exists public.rooms cascade;

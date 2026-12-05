@@ -4,8 +4,46 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="description" content="Vesper - 临时房间聊天" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>Vesper</title>
-  <link rel="stylesheet" href="./css/style.css?v=20261205e" />
+  <script>
+    // 版本同步（必须内联在最前面，不能依赖被 WebView 缓存的 app.js）。
+    // 原理：每次加载 HTML 都拉取最新 version.json，若版本号变化，
+    // 立即用带时间戳的新 URL 替换当前页面，强制 WebView 重新拉取所有资源，
+    // 从而跳出“旧 app.js 被缓存 → 检测不到更新”的死循环。
+    (function () {
+      try {
+        var KEY = 'vesper.version';
+        var RELOAD = 'vesper.reloading';
+        if (sessionStorage.getItem(RELOAD)) return;
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', './version.json?_=' + Date.now(), true);
+        xhr.setRequestHeader('Cache-Control', 'no-cache');
+        xhr.onload = function () {
+          try {
+            var data = JSON.parse(xhr.responseText);
+            var latest = String(data && data.v ? data.v : '');
+            if (!latest) return;
+            var last = localStorage.getItem(KEY);
+            if (last && last !== latest) {
+              localStorage.setItem(KEY, latest);
+              sessionStorage.setItem(RELOAD, '1');
+              var u = new URL(location.href);
+              u.searchParams.set('v', latest);
+              u.searchParams.set('_', Date.now());
+              location.replace(u.toString());
+            } else {
+              localStorage.setItem(KEY, latest);
+            }
+          } catch (e) {}
+        };
+        xhr.send();
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./css/style.css?v=20261205f" />
 </head>
 <body>
   <div class="auth" id="authScreen" hidden>
@@ -143,7 +181,7 @@
     </div>
   </div>
 
-  <script src="./js/vendor/supabase.js?v=20261205e"></script>
-  <script type="module" src="./js/app.js?v=20261205e"></script>
+  <script src="./js/vendor/supabase.js?v=20261205f"></script>
+  <script type="module" src="./js/app.js?v=20261205f"></script>
 </body>
 </html>

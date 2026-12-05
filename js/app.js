@@ -1,4 +1,4 @@
-import { config } from './config.js?v=20261205b';
+import { config } from './config.js?v=20261205c';
 import { RoomStore } from './store.js';
 
 const THEME_KEY = 'vesper.theme';

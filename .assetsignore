@@ -1,8 +1,5 @@
-.git
-.wrangler
-node_modules
-.uploads
-wrangler.toml
-.assetsignore
-
+.private
 legacy-chat-backup.json
+supabase
+wrangler.toml
+.git

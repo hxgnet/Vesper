@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Vesper 管理后台</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/admin.css" />
+</head>
+<body>
+  <div class="auth" id="adminAuth" hidden>
+    <form class="auth__card" id="adminLoginForm">
+      <div class="brand brand--lg">
+        <span class="brand__dot"></span>
+        <span id="adminBrand">Vesper</span>
+      </div>
+      <p class="auth__hint">超级管理员登录</p>
+
+      <label class="auth__field">
+        <span>管理员邮箱</span>
+        <input id="adminEmailInput" type="email" autocomplete="email" placeholder="admin@example.com" required />
+      </label>
+
+      <label class="auth__field">
+        <span>密码</span>
+        <input id="adminPasswordInput" type="password" autocomplete="current-password" required />
+      </label>
+
+      <button class="send-btn" id="adminLoginBtn" type="submit">登录管理后台</button>
+      <div class="auth__msg" id="adminAuthMsg" role="status"></div>
+    </form>
+  </div>
+
+  <div class="admin" id="adminView" hidden>
+    <header class="admin__top">
+      <div class="brand">
+        <span class="brand__dot"></span>
+        <span id="adminTitle">Vesper</span>
+        <span class="admin__tag">管理后台</span>
+      </div>
+      <div class="admin__topright">
+        <span class="topbar__user" id="adminUserEmail"></span>
+        <button class="ghost-btn" id="adminLogoutBtn" type="button">退出登录</button>
+      </div>
+    </header>
+
+    <div class="admin__layout">
+      <aside class="admin__side">
+        <div class="admin__search">
+          <input id="adminSearch" placeholder="搜索聊天 ID 或邮箱" />
+          <button class="ghost-btn" id="adminRefreshBtn" type="button">刷新</button>
+        </div>
+        <div class="admin__rooms" id="adminRoomList"></div>
+      </aside>
+
+      <main class="admin__main">
+        <div class="admin__roommeta" id="adminRoomMeta">选择左侧聊天查看归档记录</div>
+        <div class="admin__messages" id="adminMessages"></div>
+      </main>
+    </div>
+  </div>
+
+  <div class="viewer" id="adminViewer" hidden>
+    <div class="viewer__box">
+      <div class="viewer__head" id="adminViewerHead">归档媒体</div>
+      <div class="viewer__body" id="adminViewerBody"></div>
+      <div class="viewer__hint" id="adminViewerHint">管理员可重复查看该归档内容。</div>
+      <button class="send-btn" id="adminViewerClose" type="button">关闭</button>
+    </div>
+  </div>
+
+  <script src="./js/vendor/supabase.js"></script>
+  <script type="module" src="./js/admin.js"></script>
+</body>
+</html>

@@ -108,10 +108,11 @@ export class RoomStore {
     this.#emit();
   }
 
-  async createRoom(maxMembers) {
+  async createRoom(maxMembers, ttlHours = 24) {
     const { data, error } = await this.client.rpc('create_room', {
       p_max: maxMembers,
       p_name: nameFromEmail(this.state.user?.email),
+      p_ttl_hours: ttlHours,
     });
     if (error) throw error;
 

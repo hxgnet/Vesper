@@ -22,6 +22,7 @@ const els = {
   logoutBtn: $('#logoutBtn'),
   createForm: $('#createForm'),
   createMax: $('#createMax'),
+  createTtl: $('#createTtl'),
   joinForm: $('#joinForm'),
   joinCode: $('#joinCode'),
   lobbyMsg: $('#lobbyMsg'),
@@ -68,6 +69,16 @@ let pendingUploadKind = 'image';
 
 function fmtTime(value) {
   return new Date(value).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function fmtDateTime(value) {
+  if (!value) return '—';
+  return new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -138,7 +149,9 @@ function renderLobby(state) {
 
     const meta = document.createElement('span');
     meta.className = 'room-item__meta';
-    meta.textContent = `${room.owner_id === state.user.id ? '我创建的' : '已加入'} · 上限 ${room.max_members} 人`;
+    meta.textContent =
+      `${room.owner_id === state.user.id ? '我创建的' : '已加入'} · 上限 ${room.max_members} 人` +
+      (room.expires_at ? ` · 有效至 ${fmtDateTime(room.expires_at)}` : '');
 
     const enter = document.createElement('span');
     enter.className = 'room-item__enter';
@@ -156,6 +169,7 @@ function renderRoom(state) {
   els.roomMeta.textContent =
     `${state.members.length}/${room.max_members} 人` +
     (isOwner ? ' · 你是创建者' : '') +
+    (room.expires_at ? ` · 有效至 ${fmtDateTime(room.expires_at)}` : '') +
     (state.error ? ` · ${state.error}` : '');
   els.endRoomBtn.hidden = !isOwner;
   renderMessages(state);
@@ -661,10 +675,11 @@ function friendlyError(err) {
 async function handleCreate(e) {
   e.preventDefault();
   const max = Math.max(2, Math.min(50, Number(els.createMax.value) || 2));
+  const ttl = Math.max(1, Math.min(720, Number(els.createTtl.value) || 24));
   uiLobbyMessage = { text: '创建中…', error: false };
   render(store.state);
   try {
-    await store.createRoom(max);
+    await store.createRoom(max, ttl);
     uiLobbyMessage = { text: '', error: false };
   } catch (err) {
     uiLobbyMessage = { text: friendlyError(err), error: true };

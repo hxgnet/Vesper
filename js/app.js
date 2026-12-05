@@ -1,14 +1,12 @@
 import { config } from './config.js';
-import { ChatStore } from './store.js';
-import { adapter } from './adapter.js';
+import { RoomStore } from './store.js';
 
-const THEME_KEY = 'chatframe.theme';
-const store = new ChatStore();
+const THEME_KEY = 'vesper.theme';
+const store = new RoomStore();
 
 const $ = (sel) => document.querySelector(sel);
 
 const els = {
-  app: $('.app'),
   auth: $('#authScreen'),
   authBrand: $('#authBrand'),
   authForm: $('#authForm'),
@@ -17,21 +15,40 @@ const els = {
   authMsg: $('#authMsg'),
   loginBtn: $('#loginBtn'),
   signupBtn: $('#signupBtn'),
-  brand: $('#brandName'),
-  convList: $('#convList'),
+  lobbyView: $('#lobbyView'),
+  lobbyBrand: $('#lobbyBrand'),
+  lobbyEmail: $('#lobbyEmail'),
+  themeBtn: $('#themeBtn'),
+  logoutBtn: $('#logoutBtn'),
+  createForm: $('#createForm'),
+  createMax: $('#createMax'),
+  joinForm: $('#joinForm'),
+  joinCode: $('#joinCode'),
+  lobbyMsg: $('#lobbyMsg'),
+  roomList: $('#roomList'),
+  roomView: $('#roomView'),
+  roomCode: $('#roomCode'),
+  roomMeta: $('#roomMeta'),
+  copyCodeBtn: $('#copyCodeBtn'),
+  endRoomBtn: $('#endRoomBtn'),
+  leaveRoomBtn: $('#leaveRoomBtn'),
   messages: $('#messages'),
-  chatTitle: $('#chatTitle'),
-  chatSub: $('#chatSub'),
+  replyBar: $('#replyBar'),
+  replyName: $('#replyName'),
+  cancelReplyBtn: $('#cancelReplyBtn'),
+  composer: $('#composer'),
+  mentionBtn: $('#mentionBtn'),
+  mentionPicker: $('#mentionPicker'),
   input: $('#input'),
   sendBtn: $('#sendBtn'),
-  composer: $('#composer'),
-  sidebar: $('#sidebar'),
-  backdrop: $('#backdrop'),
-  logoutBtn: $('#logoutBtn'),
 };
 
-let pendingConvId = null;
-let abortController = null;
+let replyTarget = null;
+let pendingMentions = [];
+let lastRoomId = null;
+let lastMessageCount = 0;
+let lastNoticeAt = 0;
+let uiLobbyMessage = { text: '', error: false };
 
 /* ---------- 渲染 ---------- */
 
@@ -43,92 +60,162 @@ function fmtTime(value) {
 }
 
 function render(state) {
-  const showApp = state.ready && Boolean(state.user);
-  els.app.hidden = !showApp;
-  els.auth.hidden = state.ready && Boolean(state.user);
-  if (!showApp) return;
+  const loggedIn = state.ready && Boolean(state.user);
+  els.auth.hidden = loggedIn;
+  els.lobbyView.hidden = !loggedIn || Boolean(state.room);
+  els.roomView.hidden = !loggedIn || !state.room;
+  if (!loggedIn) return;
 
-  renderConvList(state);
+  els.lobbyEmail.textContent = state.user.email ?? '';
+
+  if (state.room) {
+    if (state.room.id !== lastRoomId) {
+      lastRoomId = state.room.id;
+      lastMessageCount = 0;
+      pendingMentions = [];
+      clearReply();
+      closeMentionPicker();
+      els.input.value = '';
+      autoResize();
+      els.input.focus();
+    }
+    renderRoom(state);
+  } else {
+    lastRoomId = null;
+    renderLobby(state);
+  }
+}
+
+function renderLobby(state) {
+  const message = state.error || uiLobbyMessage.text;
+  els.lobbyMsg.textContent = message;
+  els.lobbyMsg.classList.toggle('is-error', Boolean(state.error) || uiLobbyMessage.error);
+
+  els.roomList.replaceChildren();
+
+  if (!state.rooms.length) {
+    const p = document.createElement('p');
+    p.className = 'rooms__empty';
+    p.textContent = '暂无进行中的聊天，创建或加入一个吧。';
+    els.roomList.append(p);
+    return;
+  }
+
+  const title = document.createElement('h3');
+  title.className = 'rooms__title';
+  title.textContent = '进行中的聊天';
+  els.roomList.append(title);
+
+  for (const room of state.rooms) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'room-item';
+    btn.dataset.id = room.id;
+
+    const code = document.createElement('span');
+    code.className = 'room-item__code';
+    code.textContent = room.code;
+
+    const meta = document.createElement('span');
+    meta.className = 'room-item__meta';
+    meta.textContent = `${room.owner_id === state.user.id ? '我创建的' : '已加入'} · 上限 ${room.max_members} 人`;
+
+    const enter = document.createElement('span');
+    enter.className = 'room-item__enter';
+    enter.textContent = '进入';
+
+    btn.append(code, meta, enter);
+    els.roomList.append(btn);
+  }
+}
+
+function renderRoom(state) {
+  const room = state.room;
+  const isOwner = room.owner_id === state.user.id;
+  els.roomCode.textContent = room.code;
+  els.roomMeta.textContent =
+    `${state.members.length}/${room.max_members} 人` +
+    (isOwner ? ' · 你是创建者' : '') +
+    (state.error ? ` · ${state.error}` : '');
+  els.endRoomBtn.hidden = !isOwner;
   renderMessages(state);
-
-  const conv = state.conversations.find((c) => c.id === state.activeId);
-  els.chatTitle.textContent = conv?.title ?? '新会话';
-  els.chatSub.textContent = state.error
-    ? `数据库错误：${state.error}`
-    : (state.user.email ?? '已登录');
   syncSendState();
 }
 
-function renderConvList(state) {
-  els.convList.replaceChildren();
-
-  for (const conv of state.conversations) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'conv' + (conv.id === state.activeId ? ' is-active' : '');
-    btn.dataset.id = conv.id;
-
-    const title = document.createElement('div');
-    title.className = 'conv__title';
-    title.textContent = conv.title;
-
-    const last = (state.messages[conv.id] || []).slice(-1)[0];
-    const preview = document.createElement('div');
-    preview.className = 'conv__preview';
-    preview.textContent = last ? last.content : '暂无消息';
-
-    btn.append(title, preview);
-    els.convList.append(btn);
-  }
-}
-
 function renderMessages(state) {
-  const conv = state.conversations.find((c) => c.id === state.activeId);
-  const messages = state.messages[state.activeId] || [];
+  const nearBottom =
+    els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 80;
+  const prevScroll = els.messages.scrollTop;
+  const grew = state.messages.length > lastMessageCount;
+  lastMessageCount = state.messages.length;
+
   els.messages.replaceChildren();
 
-  if (!conv) {
-    appendEmpty('点击左上角 ＋ 新建会话');
-  } else if (state.loadingMessages && messages.length === 0) {
-    appendEmpty('加载中…');
-  } else if (messages.length === 0) {
-    appendEmpty('发一条消息，开始对话');
+  if (!state.messages.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = '还没有消息，发一条开始聊天';
+    els.messages.append(empty);
   } else {
-    for (const msg of messages) {
-      els.messages.append(createMessageEl(msg));
+    for (const msg of state.messages) {
+      els.messages.append(createMessageEl(state, msg));
     }
   }
 
-  if (pendingConvId && pendingConvId === state.activeId) {
-    const row = document.createElement('div');
-    row.className = 'msg msg--assistant';
-    row.innerHTML =
-      '<div class="msg__avatar">AI</div><div class="msg__body"><div class="msg__bubble typing"><span></span><span></span><span></span></div></div>';
-    els.messages.append(row);
+  if (grew || nearBottom) {
+    els.messages.scrollTop = els.messages.scrollHeight;
+  } else {
+    els.messages.scrollTop = prevScroll;
+  }
+}
+
+function nameOf(state, userId) {
+  if (userId === state.user.id) return '你';
+  const member = state.members.find((m) => m.user_id === userId);
+  return member?.display_name || '用户';
+}
+
+function memberInitial(state, userId) {
+  const member = state.members.find((m) => m.user_id === userId);
+  return (member?.display_name || '用').slice(0, 1).toUpperCase();
+}
+
+function createMessageEl(state, msg) {
+  if (msg.kind === 'screenshot') {
+    const notice = document.createElement('div');
+    notice.className = 'notice';
+    notice.textContent = `${nameOf(state, msg.user_id)} ${msg.content}`;
+    return notice;
   }
 
-  els.messages.scrollTop = els.messages.scrollHeight;
-}
-
-function appendEmpty(text) {
-  const div = document.createElement('div');
-  div.className = 'empty';
-  div.textContent = text;
-  els.messages.append(div);
-}
-
-function createMessageEl(msg) {
-  const isUser = msg.role === 'user';
-
+  const isSelf = msg.user_id === state.user.id;
   const row = document.createElement('div');
-  row.className = 'msg ' + (isUser ? 'msg--user' : 'msg--assistant');
+  row.className = 'msg ' + (isSelf ? 'msg--user' : 'msg--assistant');
+  if (!isSelf && Array.isArray(msg.mentions) && msg.mentions.includes(state.user.id)) {
+    row.classList.add('msg--mentioned');
+  }
 
   const avatar = document.createElement('div');
   avatar.className = 'msg__avatar';
-  avatar.textContent = isUser ? '你' : config.botName.slice(0, 1);
+  avatar.textContent = memberInitial(state, msg.user_id);
 
   const body = document.createElement('div');
   body.className = 'msg__body';
+
+  const name = document.createElement('div');
+  name.className = 'msg__name';
+  name.textContent = nameOf(state, msg.user_id);
+  body.append(name);
+
+  if (msg.reply_to) {
+    const original = state.messages.find((m) => m.id === msg.reply_to);
+    if (original) {
+      const quote = document.createElement('div');
+      quote.className = 'msg__quote';
+      quote.textContent = `回复 ${nameOf(state, original.user_id)}：${original.content.slice(0, 80)}`;
+      body.append(quote);
+    }
+  }
 
   const bubble = document.createElement('div');
   bubble.className = 'msg__bubble';
@@ -136,54 +223,56 @@ function createMessageEl(msg) {
 
   const meta = document.createElement('div');
   meta.className = 'msg__meta';
-  meta.textContent = fmtTime(msg.created_at);
+  const time = document.createElement('span');
+  time.textContent = fmtTime(msg.created_at);
+  const replyBtn = document.createElement('button');
+  replyBtn.type = 'button';
+  replyBtn.className = 'msg__reply';
+  replyBtn.dataset.id = msg.id;
+  replyBtn.textContent = '回复';
+  meta.append(time, replyBtn);
 
   body.append(bubble, meta);
   row.append(avatar, body);
   return row;
 }
 
-/* ---------- 发送 ---------- */
+/* ---------- 发送与引用 ---------- */
 
-async function handleSend() {
+function setReply(msg) {
+  replyTarget = msg;
+  els.replyName.textContent = nameOf(store.state, msg.user_id);
+  els.replyBar.hidden = false;
+  els.input.focus();
+}
+
+function clearReply() {
+  replyTarget = null;
+  els.replyBar.hidden = true;
+  els.replyName.textContent = '';
+}
+
+async function sendCurrent() {
   const text = els.input.value.trim();
-  const convId = store.state.activeId;
-  if (!text || pendingConvId || !convId || !store.state.user) return;
+  if (!text || !store.state.room) return;
+
+  const payload = {
+    content: text,
+    replyTo: replyTarget?.id ?? null,
+    mentions: pendingMentions.slice(),
+  };
 
   els.input.value = '';
   autoResize();
+  clearReply();
+  pendingMentions = [];
   syncSendState();
 
-  const saved = await store.addMessage(convId, { role: 'user', content: text });
-  if (!saved) return;
-
-  pendingConvId = convId;
-  abortController = new AbortController();
-  render(store.state);
-
-  try {
-    const conv = store.state.conversations.find((c) => c.id === convId);
-    const messages = store.state.messages[convId] || [];
-    const reply = await adapter.send({
-      conversation: conv,
-      messages: messages.slice(),
-      signal: abortController.signal,
-    });
-    if (reply && typeof reply.content === 'string' && reply.content) {
-      await store.addMessage(convId, { role: 'assistant', content: reply.content });
-    }
-  } catch (err) {
-    if (err?.name !== 'AbortError') {
-      await store.addMessage(convId, {
-        role: 'assistant',
-        content: `请求失败：${err?.message || err}`,
-      });
-    }
-  } finally {
-    pendingConvId = null;
-    abortController = null;
-    render(store.state);
-    els.input.focus();
+  const saved = await store.sendMessage(payload);
+  if (!saved) {
+    els.input.value = text;
+    autoResize();
+    syncSendState();
   }
 }
 
@@ -199,6 +288,14 @@ function setAuthBusy(busy) {
   els.signupBtn.disabled = busy;
   els.authEmail.disabled = busy;
   els.authPassword.disabled = busy;
+}
+
+function validatePassword(password) {
+  if (password.length < 8) return '密码至少 8 位';
+  if (!/[a-z]/.test(password)) return '密码需包含小写字母';
+  if (!/[A-Z]/.test(password)) return '密码需包含大写字母';
+  if (!/\d/.test(password)) return '密码需包含数字';
+  return null;
 }
 
 async function handleLogin(e) {
@@ -223,14 +320,6 @@ async function handleLogin(e) {
   }
 }
 
-function validatePassword(password) {
-  if (password.length < 8) return '密码至少 8 位';
-  if (!/[a-z]/.test(password)) return '密码需包含小写字母';
-  if (!/[A-Z]/.test(password)) return '密码需包含大写字母';
-  if (!/\d/.test(password)) return '密码需包含数字';
-  return null;
-}
-
 async function handleSignup() {
   const email = els.authEmail.value.trim();
   const password = els.authPassword.value;
@@ -238,6 +327,7 @@ async function handleSignup() {
     setAuthMsg('请输入邮箱', true);
     return;
   }
+
   const passwordError = validatePassword(password);
   if (passwordError) {
     setAuthMsg(passwordError, true);
@@ -260,6 +350,138 @@ async function handleSignup() {
   }
 }
 
+/* ---------- 房间操作 ---------- */
+
+function friendlyError(err) {
+  const message = err?.message || String(err);
+  const map = {
+    ROOM_NOT_FOUND: '找不到这个聊天 ID',
+    ROOM_FULL: '聊天人数已满',
+    NOT_MEMBER: '你已不在这个聊天中',
+    NOT_OWNER: '只有创建者可以结束聊天',
+    NOT_AUTHENTICATED: '登录状态已失效，请重新登录',
+  };
+  for (const key of Object.keys(map)) {
+    if (message.includes(key)) return map[key];
+  }
+  return message;
+}
+
+async function handleCreate(e) {
+  e.preventDefault();
+  const max = Math.max(2, Math.min(50, Number(els.createMax.value) || 2));
+  uiLobbyMessage = { text: '创建中…', error: false };
+  render(store.state);
+  try {
+    await store.createRoom(max);
+    uiLobbyMessage = { text: '', error: false };
+  } catch (err) {
+    uiLobbyMessage = { text: friendlyError(err), error: true };
+    render(store.state);
+  }
+}
+
+async function handleJoin(e) {
+  e.preventDefault();
+  const code = els.joinCode.value.trim().toUpperCase();
+  if (!code) {
+    uiLobbyMessage = { text: '请输入聊天 ID', error: true };
+    render(store.state);
+    return;
+  }
+  uiLobbyMessage = { text: '加入中…', error: false };
+  render(store.state);
+  try {
+    await store.joinRoom(code);
+    els.joinCode.value = '';
+    uiLobbyMessage = { text: '', error: false };
+  } catch (err) {
+    uiLobbyMessage = { text: friendlyError(err), error: true };
+    render(store.state);
+  }
+}
+
+async function handleLeave() {
+  if (
+    !confirm('退出后，你发的消息以及引用、@ 你的消息会被删除，且不可恢复。确定退出？')
+  ) {
+    return;
+  }
+  try {
+    await store.leaveRoom();
+    uiLobbyMessage = { text: '已退出聊天，相关消息已删除', error: false };
+  } catch (err) {
+    uiLobbyMessage = { text: friendlyError(err), error: true };
+  }
+  render(store.state);
+}
+
+async function handleEnd() {
+  if (!confirm('结束聊天会删除全部消息和成员，所有人都会退出。确定结束？')) return;
+  try {
+    await store.endRoom();
+    uiLobbyMessage = { text: '聊天已结束，所有内容已删除', error: false };
+  } catch (err) {
+    uiLobbyMessage = { text: friendlyError(err), error: true };
+  }
+  render(store.state);
+}
+
+/* ---------- 提及 ---------- */
+
+function toggleMentionPicker() {
+  if (!els.mentionPicker.hidden) {
+    closeMentionPicker();
+    return;
+  }
+
+  const state = store.state;
+  const others = state.members.filter((m) => m.user_id !== state.user.id);
+  if (!others.length) return;
+
+  els.mentionPicker.replaceChildren();
+  for (const member of others) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'picker__item';
+    btn.textContent = '@' + member.display_name;
+    btn.addEventListener('click', () => insertMention(member));
+    els.mentionPicker.append(btn);
+  }
+  els.mentionPicker.hidden = false;
+}
+
+function closeMentionPicker() {
+  els.mentionPicker.hidden = true;
+}
+
+function insertMention(member) {
+  const token = '@' + member.display_name + ' ';
+  const input = els.input;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  input.value = input.value.slice(0, start) + token + input.value.slice(end);
+  const pos = start + token.length;
+  input.focus();
+  input.selectionStart = input.selectionEnd = pos;
+  if (!pendingMentions.includes(member.user_id)) {
+    pendingMentions.push(member.user_id);
+  }
+  closeMentionPicker();
+  autoResize();
+  syncSendState();
+}
+
+/* ---------- 截屏提示 ---------- */
+
+function maybeNotifyScreenshot(text) {
+  if (!store.state.room) return;
+  const now = Date.now();
+  if (now - lastNoticeAt < 60000) return;
+  lastNoticeAt = now;
+  store.sendMessage({ content: text, kind: 'screenshot' });
+}
+
 /* ---------- 交互 ---------- */
 
 function autoResize() {
@@ -269,12 +491,7 @@ function autoResize() {
 
 function syncSendState() {
   els.sendBtn.disabled =
-    els.input.value.trim().length === 0 || pendingConvId !== null || !store.state.user;
-}
-
-function closeSidebar() {
-  els.sidebar.classList.remove('is-open');
-  els.backdrop.classList.remove('is-open');
+    els.input.value.trim().length === 0 || !store.state.user || !store.state.room;
 }
 
 function applyTheme(theme) {
@@ -285,16 +502,43 @@ function applyTheme(theme) {
 function bindEvents() {
   els.authForm.addEventListener('submit', handleLogin);
   els.signupBtn.addEventListener('click', handleSignup);
-
-  els.logoutBtn.addEventListener('click', async () => {
-    abortController?.abort();
-    pendingConvId = null;
-    await store.signOut();
+  els.logoutBtn.addEventListener('click', () => store.signOut());
+  els.themeBtn.addEventListener('click', () => {
+    const current = document.documentElement.dataset.theme;
+    applyTheme(current === 'dark' ? 'light' : 'dark');
   });
+
+  els.createForm.addEventListener('submit', handleCreate);
+  els.joinForm.addEventListener('submit', handleJoin);
+
+  els.roomList.addEventListener('click', async (e) => {
+    const item = e.target.closest('.room-item');
+    if (!item) return;
+    const room = store.state.rooms.find((r) => r.id === item.dataset.id);
+    if (room) await store.enterRoom(room);
+  });
+
+  els.copyCodeBtn.addEventListener('click', async () => {
+    const code = store.state.room?.code;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      const old = els.copyCodeBtn.textContent;
+      els.copyCodeBtn.textContent = '已复制';
+      setTimeout(() => {
+        els.copyCodeBtn.textContent = old;
+      }, 1200);
+    } catch {
+      els.roomMeta.textContent = `聊天 ID：${code}`;
+    }
+  });
+
+  els.leaveRoomBtn.addEventListener('click', handleLeave);
+  els.endRoomBtn.addEventListener('click', handleEnd);
 
   els.composer.addEventListener('submit', (e) => {
     e.preventDefault();
-    handleSend();
+    sendCurrent();
   });
 
   els.input.addEventListener('input', () => {
@@ -305,54 +549,41 @@ function bindEvents() {
   els.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      handleSend();
+      sendCurrent();
     }
   });
 
-  document.querySelector('#newChatBtn').addEventListener('click', async () => {
-    closeSidebar();
-    await store.createConversation();
-    els.input.focus();
+  els.messages.addEventListener('click', (e) => {
+    const btn = e.target.closest('.msg__reply');
+    if (!btn) return;
+    const msg = store.state.messages.find((m) => m.id === btn.dataset.id);
+    if (msg) setReply(msg);
   });
 
-  document.querySelector('#deleteChatBtn').addEventListener('click', async () => {
-    if (!store.state.activeId) return;
-    abortController?.abort();
-    pendingConvId = null;
-    await store.deleteConversation(store.state.activeId);
+  els.cancelReplyBtn.addEventListener('click', clearReply);
+
+  els.mentionBtn.addEventListener('click', toggleMentionPicker);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'PrintScreen') {
+      maybeNotifyScreenshot('可能进行了截屏');
+    }
   });
 
-  document.querySelector('#clearBtn').addEventListener('click', async () => {
-    abortController?.abort();
-    pendingConvId = null;
-    await store.clearAll();
+  document.addEventListener('visibilitychange', () => {
+    document.body.classList.toggle('is-away', document.hidden);
+    if (document.hidden) maybeNotifyScreenshot('切出页面，可能进行了截屏');
   });
 
-  document.querySelector('#themeBtn').addEventListener('click', () => {
-    const current = document.documentElement.dataset.theme;
-    applyTheme(current === 'dark' ? 'light' : 'dark');
-  });
-
-  els.convList.addEventListener('click', (e) => {
-    const item = e.target.closest('.conv');
-    if (!item) return;
-    closeSidebar();
-    store.selectConversation(item.dataset.id);
-  });
-
-  document.querySelector('#menuBtn').addEventListener('click', () => {
-    els.sidebar.classList.add('is-open');
-    els.backdrop.classList.add('is-open');
-  });
-
-  els.backdrop.addEventListener('click', closeSidebar);
+  window.addEventListener('blur', () => document.body.classList.add('is-away'));
+  window.addEventListener('focus', () => document.body.classList.remove('is-away'));
 }
 
 /* ---------- 启动 ---------- */
 
 async function init() {
-  els.brand.textContent = config.appName;
   els.authBrand.textContent = config.appName;
+  els.lobbyBrand.textContent = config.appName;
   document.title = config.appName;
 
   const savedTheme = localStorage.getItem(THEME_KEY);
@@ -364,7 +595,6 @@ async function init() {
   autoResize();
   await store.init();
   render(store.state);
-  els.input.focus();
 }
 
 init();

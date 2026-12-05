@@ -4,3 +4,5 @@ node_modules
 .uploads
 wrangler.toml
 .assetsignore
+
+legacy-chat-backup.json

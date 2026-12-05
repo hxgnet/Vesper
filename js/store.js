@@ -1,20 +1,31 @@
 import { supabase } from './supabase-client.js';
 
+function nameFromEmail(email) {
+  const base = (email || '').split('@')[0].trim();
+  return base.slice(0, 24) || '用户';
+}
+
+function normalizeRoom(data) {
+  return Array.isArray(data) ? data[0] : data;
+}
+
 /**
- * 数据层：Supabase Auth + 私有会话表。
- * UI 只读 state，所有写操作都通过这里的方法完成（异步）。
+ * 数据层：Supabase Auth + 临时房间（rooms / room_members / messages）。
+ * 退出、结束的删除逻辑都在数据库 RPC 里完成。
  */
-export class ChatStore {
+export class RoomStore {
   constructor() {
     this.client = supabase;
     this.listeners = new Set();
+    this.channel = null;
+    this.pollTimer = null;
     this.state = {
       ready: false,
       user: null,
-      conversations: [],
-      activeId: null,
-      messages: {},
-      loadingMessages: false,
+      rooms: [],
+      room: null,
+      members: [],
+      messages: [],
       error: null,
     };
   }
@@ -31,7 +42,7 @@ export class ChatStore {
   async init() {
     const { data } = await this.client.auth.getSession();
     this.state.user = data.session?.user ?? null;
-    if (this.state.user) await this.#loadConversations();
+    if (this.state.user) await this.loadRooms();
     this.state.ready = true;
     this.#emit();
 
@@ -40,11 +51,10 @@ export class ChatStore {
       this.state.user = session?.user ?? null;
       this.state.error = null;
       if (this.state.user) {
-        await this.#loadConversations();
+        await this.loadRooms();
       } else {
-        this.state.conversations = [];
-        this.state.activeId = null;
-        this.state.messages = {};
+        this._teardownRoom();
+        this.state.rooms = [];
       }
       this.#emit();
     });
@@ -62,140 +72,106 @@ export class ChatStore {
   }
 
   async signOut() {
+    this._teardownRoom();
     await this.client.auth.signOut();
   }
 
-  async #loadConversations() {
+  async loadRooms() {
+    if (!this.state.user) return;
     const { data, error } = await this.client
-      .from('conversations')
+      .from('rooms')
       .select('*')
-      .order('updated_at', { ascending: false });
-
-    if (error) {
-      this.state.error = error.message;
-      this.#emit();
-      return;
-    }
-
-    this.state.error = null;
-    this.state.conversations = data ?? [];
-    this.state.messages = {};
-
-    if (!this.state.conversations.length) {
-      await this.createConversation();
-      return;
-    }
-
-    if (!this.state.conversations.some((c) => c.id === this.state.activeId)) {
-      this.state.activeId = this.state.conversations[0].id;
-    }
-    this.#emit();
-    await this.loadMessages(this.state.activeId);
-  }
-
-  async loadMessages(conversationId) {
-    if (!conversationId || this.state.messages[conversationId]) return;
-
-    this.state.loadingMessages = true;
-    this.#emit();
-
-    const { data, error } = await this.client
-      .from('messages')
-      .select('*')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true });
-
-    this.state.loadingMessages = false;
+      .order('created_at', { ascending: false });
     if (error) {
       this.state.error = error.message;
     } else {
-      this.state.messages[conversationId] = data ?? [];
+      this.state.rooms = data ?? [];
+      this.state.error = null;
     }
     this.#emit();
   }
 
-  async selectConversation(id) {
-    if (id === this.state.activeId && this.state.messages[id]) return;
-    this.state.activeId = id;
-    this.#emit();
-    await this.loadMessages(id);
+  async createRoom(maxMembers) {
+    const { data, error } = await this.client.rpc('create_room', {
+      p_max: maxMembers,
+      p_name: nameFromEmail(this.state.user?.email),
+    });
+    if (error) throw error;
+
+    const room = normalizeRoom(data);
+    this.state.rooms = [room, ...this.state.rooms.filter((r) => r.id !== room.id)];
+    await this.enterRoom(room);
+    return room;
   }
 
-  async createConversation() {
-    if (!this.state.user) return null;
+  async joinRoom(code) {
+    const { data, error } = await this.client.rpc('join_room', {
+      p_code: code,
+      p_name: nameFromEmail(this.state.user?.email),
+    });
+    if (error) throw error;
 
-    const { data, error } = await this.client
-      .from('conversations')
-      .insert({ user_id: this.state.user.id, title: '新会话' })
-      .select()
-      .single();
+    const room = normalizeRoom(data);
+    this.state.rooms = [room, ...this.state.rooms.filter((r) => r.id !== room.id)];
+    await this.enterRoom(room);
+    return room;
+  }
 
-    if (error) {
-      this.state.error = error.message;
-      this.#emit();
-      return null;
-    }
-
+  async enterRoom(room) {
+    if (!room) return;
+    this._teardownRoom();
+    this.state.room = room;
     this.state.error = null;
-    this.state.conversations.unshift(data);
-    this.state.activeId = data.id;
-    this.state.messages[data.id] = [];
     this.#emit();
-    return data;
+
+    // 先订阅再拉取，避免漏消息；重复消息由 id 去重
+    this.#subscribe(room.id);
+    await Promise.all([this.loadMessages(room.id), this.loadMembers(room.id)]);
+    this._startPolling(room.id);
   }
 
-  async deleteConversation(id) {
-    const { error } = await this.client.from('conversations').delete().eq('id', id);
+  async loadMessages(roomId) {
+    const { data, error } = await this.client
+      .from('messages')
+      .select('*')
+      .eq('room_id', roomId)
+      .order('created_at', { ascending: true });
+
     if (error) {
       this.state.error = error.message;
-      this.#emit();
-      return;
-    }
-
-    this.state.conversations = this.state.conversations.filter((c) => c.id !== id);
-    delete this.state.messages[id];
-
-    if (!this.state.conversations.length) {
-      this.state.activeId = null;
-      await this.createConversation();
-      return;
-    }
-
-    if (this.state.activeId === id) {
-      this.state.activeId = this.state.conversations[0].id;
-      await this.loadMessages(this.state.activeId);
+    } else {
+      this.state.messages = data ?? [];
     }
     this.#emit();
   }
 
-  async clearAll() {
-    const { error } = await this.client
-      .from('conversations')
-      .delete()
-      .eq('user_id', this.state.user.id);
+  async loadMembers(roomId) {
+    const { data, error } = await this.client
+      .from('room_members')
+      .select('*')
+      .eq('room_id', roomId)
+      .order('joined_at', { ascending: true });
 
-    if (error) {
-      this.state.error = error.message;
+    if (error) return;
+    if (JSON.stringify(data) !== JSON.stringify(this.state.members)) {
+      this.state.members = data ?? [];
       this.#emit();
-      return;
     }
-
-    this.state.conversations = [];
-    this.state.messages = {};
-    this.state.activeId = null;
-    await this.createConversation();
   }
 
-  async addMessage(conversationId, { role, content }) {
-    if (!this.state.user) return null;
+  async sendMessage({ content, kind = 'text', replyTo = null, mentions = [] }) {
+    const room = this.state.room;
+    if (!room || !this.state.user) return null;
 
     const { data, error } = await this.client
       .from('messages')
       .insert({
-        conversation_id: conversationId,
+        room_id: room.id,
         user_id: this.state.user.id,
-        role,
         content,
+        kind,
+        reply_to: replyTo,
+        mentions,
       })
       .select()
       .single();
@@ -206,22 +182,90 @@ export class ChatStore {
       return null;
     }
 
-    this.state.error = null;
-    (this.state.messages[conversationId] ||= []).push(data);
-
-    const conv = this.state.conversations.find((c) => c.id === conversationId);
-    const patch = { updated_at: new Date().toISOString() };
-    if (conv && role === 'user' && conv.title === '新会话') {
-      patch.title = content.slice(0, 18) || '新会话';
+    if (!this.state.messages.some((m) => m.id === data.id)) {
+      this.state.messages.push(data);
+      this.#emit();
     }
-
-    const { error: updateError } = await this.client
-      .from('conversations')
-      .update(patch)
-      .eq('id', conversationId);
-    if (!updateError && conv) Object.assign(conv, patch);
-
-    this.#emit();
     return data;
+  }
+
+  async leaveRoom() {
+    const room = this.state.room;
+    if (!room) return;
+
+    const { error } = await this.client.rpc('leave_room', { p_room: room.id });
+    if (error) throw error;
+
+    this._teardownRoom();
+    this.state.rooms = this.state.rooms.filter((r) => r.id !== room.id);
+    this.#emit();
+  }
+
+  async endRoom() {
+    const room = this.state.room;
+    if (!room) return;
+
+    const { error } = await this.client.rpc('end_room', { p_room: room.id });
+    if (error) throw error;
+
+    this._teardownRoom();
+    this.state.rooms = this.state.rooms.filter((r) => r.id !== room.id);
+    this.#emit();
+  }
+
+  _teardownRoom() {
+    if (this.channel) {
+      this.client.removeChannel(this.channel);
+      this.channel = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.state.room = null;
+    this.state.messages = [];
+    this.state.members = [];
+  }
+
+  #subscribe(roomId) {
+    this.channel = this.client
+      .channel('room-' + roomId + '-' + Math.random().toString(36).slice(2, 7))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        const msg = payload.new;
+        if (!msg || msg.room_id !== roomId) return;
+        if (!this.state.messages.some((m) => m.id === msg.id)) {
+          this.state.messages.push(msg);
+          this.#emit();
+        }
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (payload) => {
+        const id = payload.old?.id;
+        if (!id) return;
+        const next = this.state.messages.filter((m) => m.id !== id);
+        if (next.length !== this.state.messages.length) {
+          this.state.messages = next;
+          this.#emit();
+        }
+      })
+      .subscribe();
+  }
+
+  _startPolling(roomId) {
+    this.pollTimer = setInterval(async () => {
+      if (!this.state.room || this.state.room.id !== roomId) return;
+
+      const { data, error } = await this.client.from('rooms').select('id').eq('id', roomId);
+      if (error) return;
+
+      if (!data || data.length === 0) {
+        this._teardownRoom();
+        this.state.rooms = this.state.rooms.filter((r) => r.id !== roomId);
+        this.state.error = '聊天已结束';
+        this.#emit();
+        return;
+      }
+
+      await this.loadMembers(roomId);
+    }, 5000);
   }
 }

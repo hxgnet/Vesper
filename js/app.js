@@ -51,7 +51,13 @@ const els = {
   viewerClose: $('#viewerClose'),
   input: $('#input'),
   sendBtn: $('#sendBtn'),
+  downApkAuth: $('#downApkAuth'),
+  downWebAuth: $('#downWebAuth'),
+  downApkLobby: $('#downApkLobby'),
+  downWebLobby: $('#downWebLobby'),
 };
+
+const VERSION_KEY = 'vesper.version';
 
 let replyTarget = null;
 let pendingMentions = [];
@@ -979,15 +985,56 @@ function bindEvents() {
   window.addEventListener('focus', () => document.body.classList.remove('is-away'));
 }
 
+/* ---------- 版本同步（APK WebView 与网站保持一致） ---------- */
+
+// APK 本质是加载本网址的 WebView。为避免 WebView 缓存旧页面，
+// 每次启动拉取根目录 version.json：若版本号变化，则带版本参数刷新，
+// 强制加载最新构建，从而实现“网站更新即 APK 同步更新”。
+async function checkVersion() {
+  try {
+    if (sessionStorage.getItem('vesper.reloading')) return;
+    const res = await fetch(config.versionUrl + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const latest = String(data.v || '');
+    if (!latest) return;
+    const last = localStorage.getItem(VERSION_KEY);
+    if (last && last !== latest) {
+      localStorage.setItem(VERSION_KEY, latest);
+      sessionStorage.setItem('vesper.reloading', '1');
+      const url = new URL(location.href);
+      url.searchParams.set('v', latest);
+      location.replace(url.toString());
+      return;
+    }
+    localStorage.setItem(VERSION_KEY, latest);
+  } catch (_) {
+    /* 离线或请求失败时静默跳过，不影响正常使用 */
+  }
+}
+
+function applyDownloadLinks() {
+  [els.downApkAuth, els.downApkLobby].forEach((el) => {
+    if (el) el.href = config.apkUrl;
+  });
+  [els.downWebAuth, els.downWebLobby].forEach((el) => {
+    if (el) el.href = config.webUrl;
+  });
+}
+
 /* ---------- 启动 ---------- */
 
 async function init() {
   els.authBrand.textContent = config.appName;
   els.lobbyBrand.textContent = config.appName;
   document.title = config.appName;
+  applyDownloadLinks();
 
   const savedTheme = localStorage.getItem(THEME_KEY);
   applyTheme(savedTheme || 'dark');
+
+  // 非阻塞：检测网站新版本，有更新则自动刷新到最新构建
+  checkVersion();
 
   store.subscribe(render);
   bindEvents();

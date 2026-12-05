@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="ChatFrame - 可扩展的聊天应用前端框架" />
+  <title>ChatFrame</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <header class="sidebar__head">
+        <div class="brand">
+          <span class="brand__dot"></span>
+          <span id="brandName">ChatFrame</span>
+        </div>
+        <button class="icon-btn" id="newChatBtn" type="button" title="新建会话" aria-label="新建会话">＋</button>
+      </header>
+
+      <nav class="conv-list" id="convList" aria-label="会话列表"></nav>
+
+      <footer class="sidebar__foot">
+        <button class="ghost-btn" id="themeBtn" type="button">切换主题</button>
+        <button class="ghost-btn ghost-btn--danger" id="clearBtn" type="button">清空全部</button>
+      </footer>
+    </aside>
+
+    <main class="chat">
+      <header class="chat__head">
+        <button class="icon-btn only-mobile" id="menuBtn" type="button" aria-label="打开会话列表">☰</button>
+        <div class="chat__heading">
+          <div class="chat__title" id="chatTitle">新会话</div>
+          <div class="chat__sub" id="chatSub">本地演示 · 未接入模型</div>
+        </div>
+        <button class="icon-btn" id="deleteChatBtn" type="button" title="删除当前会话" aria-label="删除当前会话">🗑</button>
+      </header>
+
+      <section class="messages" id="messages" aria-live="polite"></section>
+
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="输入消息，Enter 发送，Shift + Enter 换行"></textarea>
+        <button class="send-btn" id="sendBtn" type="submit" disabled>发送</button>
+      </form>
+    </main>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

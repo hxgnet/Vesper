@@ -1,22 +1,32 @@
 import { config } from './config.js';
-import { Store } from './store.js';
+import { ChatStore } from './store.js';
 import { adapter } from './adapter.js';
 
 const THEME_KEY = 'chatframe.theme';
+const store = new ChatStore();
 
-const store = new Store({ key: config.storageKey, welcome: config.welcome });
+const $ = (sel) => document.querySelector(sel);
 
 const els = {
-  brand: document.querySelector('#brandName'),
-  convList: document.querySelector('#convList'),
-  messages: document.querySelector('#messages'),
-  chatTitle: document.querySelector('#chatTitle'),
-  chatSub: document.querySelector('#chatSub'),
-  input: document.querySelector('#input'),
-  sendBtn: document.querySelector('#sendBtn'),
-  composer: document.querySelector('#composer'),
-  sidebar: document.querySelector('#sidebar'),
-  backdrop: document.querySelector('#backdrop'),
+  app: $('.app'),
+  auth: $('#authScreen'),
+  authForm: $('#authForm'),
+  authEmail: $('#authEmail'),
+  authPassword: $('#authPassword'),
+  authMsg: $('#authMsg'),
+  loginBtn: $('#loginBtn'),
+  signupBtn: $('#signupBtn'),
+  brand: $('#brandName'),
+  convList: $('#convList'),
+  messages: $('#messages'),
+  chatTitle: $('#chatTitle'),
+  chatSub: $('#chatSub'),
+  input: $('#input'),
+  sendBtn: $('#sendBtn'),
+  composer: $('#composer'),
+  sidebar: $('#sidebar'),
+  backdrop: $('#backdrop'),
+  logoutBtn: $('#logoutBtn'),
 };
 
 let pendingConvId = null;
@@ -24,17 +34,28 @@ let abortController = null;
 
 /* ---------- 渲染 ---------- */
 
-function fmtTime(ts) {
-  return new Date(ts).toLocaleTimeString('zh-CN', {
+function fmtTime(value) {
+  return new Date(value).toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
 function render(state) {
+  const showApp = state.ready && Boolean(state.user);
+  els.app.hidden = !showApp;
+  els.auth.hidden = state.ready && Boolean(state.user);
+  if (!showApp) return;
+
   renderConvList(state);
   renderMessages(state);
-  els.chatTitle.textContent = store.active?.title ?? '新会话';
+
+  const conv = state.conversations.find((c) => c.id === state.activeId);
+  els.chatTitle.textContent = conv?.title ?? '新会话';
+  els.chatSub.textContent = state.error
+    ? `数据库错误：${state.error}`
+    : (state.user.email ?? '已登录');
+  syncSendState();
 }
 
 function renderConvList(state) {
@@ -50,7 +71,7 @@ function renderConvList(state) {
     title.className = 'conv__title';
     title.textContent = conv.title;
 
-    const last = conv.messages[conv.messages.length - 1];
+    const last = (state.messages[conv.id] || []).slice(-1)[0];
     const preview = document.createElement('div');
     preview.className = 'conv__preview';
     preview.textContent = last ? last.content : '暂无消息';
@@ -61,21 +82,23 @@ function renderConvList(state) {
 }
 
 function renderMessages(state) {
-  const conv = store.active;
+  const conv = state.conversations.find((c) => c.id === state.activeId);
+  const messages = state.messages[state.activeId] || [];
   els.messages.replaceChildren();
 
-  if (!conv || conv.messages.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'empty';
-    empty.textContent = '发一条消息，开始对话';
-    els.messages.append(empty);
+  if (!conv) {
+    appendEmpty('点击左上角 ＋ 新建会话');
+  } else if (state.loadingMessages && messages.length === 0) {
+    appendEmpty('加载中…');
+  } else if (messages.length === 0) {
+    appendEmpty('发一条消息，开始对话');
   } else {
-    for (const msg of conv.messages) {
+    for (const msg of messages) {
       els.messages.append(createMessageEl(msg));
     }
   }
 
-  if (pendingConvId && conv && pendingConvId === conv.id) {
+  if (pendingConvId && pendingConvId === state.activeId) {
     const row = document.createElement('div');
     row.className = 'msg msg--assistant';
     row.innerHTML =
@@ -84,6 +107,13 @@ function renderMessages(state) {
   }
 
   els.messages.scrollTop = els.messages.scrollHeight;
+}
+
+function appendEmpty(text) {
+  const div = document.createElement('div');
+  div.className = 'empty';
+  div.textContent = text;
+  els.messages.append(div);
 }
 
 function createMessageEl(msg) {
@@ -105,7 +135,7 @@ function createMessageEl(msg) {
 
   const meta = document.createElement('div');
   meta.className = 'msg__meta';
-  meta.textContent = fmtTime(msg.ts);
+  meta.textContent = fmtTime(msg.created_at);
 
   body.append(bubble, meta);
   row.append(avatar, body);
@@ -116,14 +146,15 @@ function createMessageEl(msg) {
 
 async function handleSend() {
   const text = els.input.value.trim();
-  if (!text || pendingConvId) return;
-
   const convId = store.state.activeId;
+  if (!text || pendingConvId || !convId || !store.state.user) return;
+
   els.input.value = '';
   autoResize();
   syncSendState();
 
-  store.addMessage(convId, { role: 'user', content: text });
+  const saved = await store.addMessage(convId, { role: 'user', content: text });
+  if (!saved) return;
 
   pendingConvId = convId;
   abortController = new AbortController();
@@ -131,17 +162,18 @@ async function handleSend() {
 
   try {
     const conv = store.state.conversations.find((c) => c.id === convId);
+    const messages = store.state.messages[convId] || [];
     const reply = await adapter.send({
       conversation: conv,
-      messages: conv.messages.slice(),
+      messages: messages.slice(),
       signal: abortController.signal,
     });
     if (reply && typeof reply.content === 'string' && reply.content) {
-      store.addMessage(convId, { role: 'assistant', content: reply.content });
+      await store.addMessage(convId, { role: 'assistant', content: reply.content });
     }
   } catch (err) {
     if (err?.name !== 'AbortError') {
-      store.addMessage(convId, {
+      await store.addMessage(convId, {
         role: 'assistant',
         content: `请求失败：${err?.message || err}`,
       });
@@ -150,8 +182,67 @@ async function handleSend() {
     pendingConvId = null;
     abortController = null;
     render(store.state);
-    syncSendState();
     els.input.focus();
+  }
+}
+
+/* ---------- 登录 ---------- */
+
+function setAuthMsg(text, isError = false) {
+  els.authMsg.textContent = text;
+  els.authMsg.classList.toggle('is-error', isError);
+}
+
+function setAuthBusy(busy) {
+  els.loginBtn.disabled = busy;
+  els.signupBtn.disabled = busy;
+  els.authEmail.disabled = busy;
+  els.authPassword.disabled = busy;
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  const email = els.authEmail.value.trim();
+  const password = els.authPassword.value;
+  if (!email || !password) {
+    setAuthMsg('请输入邮箱和密码', true);
+    return;
+  }
+
+  setAuthBusy(true);
+  setAuthMsg('登录中…');
+  try {
+    await store.signIn(email, password);
+    els.authPassword.value = '';
+    setAuthMsg('');
+  } catch (err) {
+    setAuthMsg(`登录失败：${err.message}`, true);
+  } finally {
+    setAuthBusy(false);
+  }
+}
+
+async function handleSignup() {
+  const email = els.authEmail.value.trim();
+  const password = els.authPassword.value;
+  if (!email || password.length < 6) {
+    setAuthMsg('请输入邮箱和至少 6 位密码', true);
+    return;
+  }
+
+  setAuthBusy(true);
+  setAuthMsg('注册中…');
+  try {
+    const data = await store.signUp(email, password);
+    if (data.session) {
+      setAuthMsg('注册成功，已自动登录');
+    } else {
+      setAuthMsg('注册成功，请到邮箱点击确认链接后再登录');
+    }
+  } catch (err) {
+    setAuthMsg(`注册失败：${err.message}`, true);
+  } finally {
+    setAuthBusy(false);
   }
 }
 
@@ -163,7 +254,8 @@ function autoResize() {
 }
 
 function syncSendState() {
-  els.sendBtn.disabled = els.input.value.trim().length === 0 || pendingConvId !== null;
+  els.sendBtn.disabled =
+    els.input.value.trim().length === 0 || pendingConvId !== null || !store.state.user;
 }
 
 function closeSidebar() {
@@ -177,6 +269,15 @@ function applyTheme(theme) {
 }
 
 function bindEvents() {
+  els.authForm.addEventListener('submit', handleLogin);
+  els.signupBtn.addEventListener('click', handleSignup);
+
+  els.logoutBtn.addEventListener('click', async () => {
+    abortController?.abort();
+    pendingConvId = null;
+    await store.signOut();
+  });
+
   els.composer.addEventListener('submit', (e) => {
     e.preventDefault();
     handleSend();
@@ -194,23 +295,23 @@ function bindEvents() {
     }
   });
 
-  document.querySelector('#newChatBtn').addEventListener('click', () => {
-    store.createConversation();
+  document.querySelector('#newChatBtn').addEventListener('click', async () => {
     closeSidebar();
+    await store.createConversation();
     els.input.focus();
   });
 
-  document.querySelector('#deleteChatBtn').addEventListener('click', () => {
+  document.querySelector('#deleteChatBtn').addEventListener('click', async () => {
     if (!store.state.activeId) return;
     abortController?.abort();
     pendingConvId = null;
-    store.deleteConversation(store.state.activeId);
+    await store.deleteConversation(store.state.activeId);
   });
 
-  document.querySelector('#clearBtn').addEventListener('click', () => {
+  document.querySelector('#clearBtn').addEventListener('click', async () => {
     abortController?.abort();
     pendingConvId = null;
-    store.clearAll();
+    await store.clearAll();
   });
 
   document.querySelector('#themeBtn').addEventListener('click', () => {
@@ -221,8 +322,8 @@ function bindEvents() {
   els.convList.addEventListener('click', (e) => {
     const item = e.target.closest('.conv');
     if (!item) return;
-    store.selectConversation(item.dataset.id);
     closeSidebar();
+    store.selectConversation(item.dataset.id);
   });
 
   document.querySelector('#menuBtn').addEventListener('click', () => {
@@ -235,20 +336,19 @@ function bindEvents() {
 
 /* ---------- 启动 ---------- */
 
-function init() {
+async function init() {
   els.brand.textContent = config.appName;
   document.title = config.appName;
-  els.chatSub.textContent = '本地演示 · 未接入模型';
 
   const savedTheme = localStorage.getItem(THEME_KEY);
   const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
   applyTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
 
   store.subscribe(render);
-  render(store.state);
   bindEvents();
   autoResize();
-  syncSendState();
+  await store.init();
+  render(store.state);
   els.input.focus();
 }
 

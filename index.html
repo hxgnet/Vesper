@@ -8,6 +8,33 @@
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
+  <div class="auth" id="authScreen" hidden>
+    <form class="auth__card" id="authForm">
+      <div class="brand brand--lg">
+        <span class="brand__dot"></span>
+        <span>ChatFrame</span>
+      </div>
+      <p class="auth__hint">登录后使用你的私有会话</p>
+
+      <label class="auth__field">
+        <span>邮箱</span>
+        <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
+      </label>
+
+      <label class="auth__field">
+        <span>密码</span>
+        <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 6 位" minlength="6" required />
+      </label>
+
+      <div class="auth__actions">
+        <button class="send-btn" id="loginBtn" type="submit">登录</button>
+        <button class="ghost-btn" id="signupBtn" type="button">注册</button>
+      </div>
+
+      <div class="auth__msg" id="authMsg" role="status"></div>
+    </form>
+  </div>
+
   <div class="app">
     <aside class="sidebar" id="sidebar">
       <header class="sidebar__head">
@@ -31,8 +58,9 @@
         <button class="icon-btn only-mobile" id="menuBtn" type="button" aria-label="打开会话列表">☰</button>
         <div class="chat__heading">
           <div class="chat__title" id="chatTitle">新会话</div>
-          <div class="chat__sub" id="chatSub">本地演示 · 未接入模型</div>
+          <div class="chat__sub" id="chatSub">已登录</div>
         </div>
+        <button class="icon-btn" id="logoutBtn" type="button" title="退出登录" aria-label="退出登录">⏻</button>
         <button class="icon-btn" id="deleteChatBtn" type="button" title="删除当前会话" aria-label="删除当前会话">🗑</button>
       </header>
 
@@ -46,6 +74,8 @@
   </div>
 
   <div class="backdrop" id="backdrop"></div>
+
+  <script src="./js/vendor/supabase.js"></script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

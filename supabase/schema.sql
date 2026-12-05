@@ -51,7 +51,15 @@ create policy "messages_select_own" on public.messages
   for select using (auth.uid() = user_id);
 
 create policy "messages_insert_own" on public.messages
-  for insert with check (auth.uid() = user_id);
+  for insert with check (
+    auth.uid() = user_id
+    and exists (
+      select 1
+      from public.conversations c
+      where c.id = messages.conversation_id
+        and c.user_id = auth.uid()
+    )
+  );
 
 create policy "messages_delete_own" on public.messages
   for delete using (auth.uid() = user_id);

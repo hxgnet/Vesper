@@ -1,5 +1,5 @@
 export const config = {
-  appName: 'ChatFrame',
+  appName: 'Vesper',
   botName: '助手',
   // 本地演示回复的延迟（毫秒），接入真实模型后不再使用
   replyDelay: 500,

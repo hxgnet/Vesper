@@ -10,6 +10,7 @@ const $ = (sel) => document.querySelector(sel);
 const els = {
   app: $('.app'),
   auth: $('#authScreen'),
+  authBrand: $('#authBrand'),
   authForm: $('#authForm'),
   authEmail: $('#authEmail'),
   authPassword: $('#authPassword'),
@@ -222,11 +223,24 @@ async function handleLogin(e) {
   }
 }
 
+function validatePassword(password) {
+  if (password.length < 8) return '密码至少 8 位';
+  if (!/[a-z]/.test(password)) return '密码需包含小写字母';
+  if (!/[A-Z]/.test(password)) return '密码需包含大写字母';
+  if (!/\d/.test(password)) return '密码需包含数字';
+  return null;
+}
+
 async function handleSignup() {
   const email = els.authEmail.value.trim();
   const password = els.authPassword.value;
-  if (!email || password.length < 6) {
-    setAuthMsg('请输入邮箱和至少 6 位密码', true);
+  if (!email) {
+    setAuthMsg('请输入邮箱', true);
+    return;
+  }
+  const passwordError = validatePassword(password);
+  if (passwordError) {
+    setAuthMsg(passwordError, true);
     return;
   }
 
@@ -338,6 +352,7 @@ function bindEvents() {
 
 async function init() {
   els.brand.textContent = config.appName;
+  els.authBrand.textContent = config.appName;
   document.title = config.appName;
 
   const savedTheme = localStorage.getItem(THEME_KEY);

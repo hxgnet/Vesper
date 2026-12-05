@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="description" content="ChatFrame - 可扩展的聊天应用前端框架" />
-  <title>ChatFrame</title>
+  <meta name="description" content="Vesper - 可扩展的聊天应用前端框架" />
+  <title>Vesper</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
     <form class="auth__card" id="authForm">
       <div class="brand brand--lg">
         <span class="brand__dot"></span>
-        <span>ChatFrame</span>
+        <span id="authBrand">Vesper</span>
       </div>
       <p class="auth__hint">登录后使用你的私有会话</p>
 
@@ -23,7 +23,7 @@
 
       <label class="auth__field">
         <span>密码</span>
-        <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 6 位" minlength="6" required />
+        <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 8 位，含大小写字母和数字" minlength="8" required />
       </label>
 
       <div class="auth__actions">
@@ -40,7 +40,7 @@
       <header class="sidebar__head">
         <div class="brand">
           <span class="brand__dot"></span>
-          <span id="brandName">ChatFrame</span>
+          <span id="brandName">Vesper</span>
         </div>
         <button class="icon-btn" id="newChatBtn" type="button" title="新建会话" aria-label="新建会话">＋</button>
       </header>

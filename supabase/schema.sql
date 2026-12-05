@@ -211,15 +211,17 @@ grant execute on function public.join_room(text, text) to authenticated;
 grant execute on function public.leave_room(uuid) to authenticated;
 grant execute on function public.end_room(uuid) to authenticated;
 
--- 开启消息实时推送（publication 不存在时自动跳过，避免整段回滚）
+-- 开启消息实时推送（publication 不存在时自动创建）
 do $$
 begin
-  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    begin
-      alter publication supabase_realtime add table public.messages;
-    exception
-      when duplicate_object then null;
-    end;
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    execute 'create publication supabase_realtime';
   end if;
+
+  begin
+    alter publication supabase_realtime add table public.messages;
+  exception
+    when duplicate_object then null;
+  end;
 end;
 $$;

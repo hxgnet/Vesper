@@ -214,6 +214,40 @@ function memberInitial(state, userId) {
   return (member?.display_name || '用').slice(0, 1).toUpperCase();
 }
 
+function createReadStatus(state, msg) {
+  if (!Array.isArray(state.members) || state.members.length < 2) return null;
+
+  const isSelf = msg.user_id === state.user.id;
+  const created = new Date(msg.created_at).getTime();
+  const readers = state.members.filter(
+    (m) =>
+      m.user_id !== msg.user_id &&
+      m.last_read_at &&
+      new Date(m.last_read_at).getTime() >= created
+  );
+
+  if (!readers.length && !isSelf) return null;
+
+  const el = document.createElement('span');
+  el.className = 'msg__read';
+
+  if (!readers.length) {
+    el.textContent = '未读';
+    el.classList.add('msg__read--unread');
+    return el;
+  }
+
+  const names = readers.map((m) => m.display_name || '用户');
+  if (state.members.length > 2) {
+    const shown = names.slice(0, 3).join('、');
+    el.textContent = `已读 ${readers.length} 人 · ${shown}${names.length > 3 ? ' 等' : ''}`;
+  } else {
+    el.textContent = '已读';
+  }
+  el.title = `已读：${names.join('、')}`;
+  return el;
+}
+
 /* ---------- 阅后即焚媒体 ---------- */
 
 function isMediaKind(kind) {
@@ -528,6 +562,8 @@ function createMessageEl(state, msg) {
   replyBtn.dataset.id = msg.id;
   replyBtn.textContent = '回复';
   meta.append(time, replyBtn);
+  const readEl = createReadStatus(state, msg);
+  if (readEl) meta.append(readEl);
 
   body.append(bubble, meta);
   row.append(avatar, body);
@@ -936,6 +972,7 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     document.body.classList.toggle('is-away', document.hidden);
     if (document.hidden) maybeNotifyScreenshot('切出页面，可能进行了截屏');
+    else store.markRead();
   });
 
   window.addEventListener('blur', () => document.body.classList.add('is-away'));

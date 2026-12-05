@@ -19,6 +19,7 @@ export class RoomStore {
     this.listeners = new Set();
     this.channel = null;
     this.pollTimer = null;
+    this.readTimer = null;
     this.state = {
       ready: false,
       user: null,
@@ -145,7 +146,28 @@ export class RoomStore {
     // 先订阅再拉取，避免漏消息；重复消息由 id 去重
     this.#subscribe(room.id);
     await Promise.all([this.loadMessages(room.id), this.loadMembers(room.id)]);
+    await this.markRead();
     this._startPolling(room.id);
+  }
+
+  async markRead() {
+    const room = this.state.room;
+    if (!room || !this.state.user) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+    const { error } = await this.client.rpc('mark_read', { p_room: room.id });
+    if (error) return;
+
+    const me = this.state.members.find((m) => m.user_id === this.state.user.id);
+    if (me) {
+      me.last_read_at = new Date().toISOString();
+      this.#emit();
+    }
+  }
+
+  _markReadSoon() {
+    clearTimeout(this.readTimer);
+    this.readTimer = setTimeout(() => this.markRead(), 600);
   }
 
   async loadMessages(roomId) {
@@ -322,6 +344,10 @@ export class RoomStore {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.readTimer) {
+      clearTimeout(this.readTimer);
+      this.readTimer = null;
+    }
     this.state.room = null;
     this.state.messages = [];
     this.state.members = [];
@@ -336,6 +362,7 @@ export class RoomStore {
         if (!this.state.messages.some((m) => m.id === msg.id)) {
           this.state.messages.push(msg);
           this.#emit();
+          this._markReadSoon();
         }
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (payload) => {
@@ -346,6 +373,15 @@ export class RoomStore {
           this.state.messages = next;
           this.#emit();
         }
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'room_members' }, (payload) => {
+        const row = payload.new;
+        if (!row || row.room_id !== roomId) return;
+        const idx = this.state.members.findIndex((m) => m.user_id === row.user_id);
+        if (idx === -1) return;
+        if (this.state.members[idx].last_read_at === row.last_read_at) return;
+        this.state.members[idx] = { ...this.state.members[idx], last_read_at: row.last_read_at };
+        this.#emit();
       })
       .subscribe();
   }

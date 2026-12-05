@@ -20,6 +20,7 @@ create table public.room_members (
   user_id uuid not null references auth.users (id) on delete cascade,
   display_name text not null default '用户',
   joined_at timestamptz not null default now(),
+  last_read_at timestamptz not null default now(),
   primary key (room_id, user_id)
 );
 
@@ -39,6 +40,7 @@ create index room_members_user_idx on public.room_members (user_id);
 
 -- 让 DELETE 事件带上完整旧记录，便于实时同步删除
 alter table public.messages replica identity full;
+alter table public.room_members replica identity full;
 
 -- 成员判断用 security definer，避免 RLS 在 room_members 上递归
 create or replace function public.is_room_member(p_room uuid)
@@ -200,17 +202,37 @@ begin
 end;
 $$;
 
+-- 已读回执：更新当前成员的最后读到时间
+create or replace function public.mark_read(p_room uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'NOT_AUTHENTICATED';
+  end if;
+
+  update public.room_members
+    set last_read_at = now()
+    where room_id = p_room and user_id = auth.uid();
+end;
+$$;
+
 revoke all on function public.is_room_member(uuid) from public;
 revoke all on function public.create_room(int, text) from public;
 revoke all on function public.join_room(text, text) from public;
 revoke all on function public.leave_room(uuid) from public;
 revoke all on function public.end_room(uuid) from public;
+revoke all on function public.mark_read(uuid) from public;
 
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.create_room(int, text) to authenticated;
 grant execute on function public.join_room(text, text) to authenticated;
 grant execute on function public.leave_room(uuid) to authenticated;
 grant execute on function public.end_room(uuid) to authenticated;
+grant execute on function public.mark_read(uuid) to authenticated;
 
 -- 开启消息实时推送（publication 不存在时自动创建）
 do $$
@@ -221,6 +243,12 @@ begin
 
   begin
     alter publication supabase_realtime add table public.messages;
+  exception
+    when duplicate_object then null;
+  end;
+
+  begin
+    alter publication supabase_realtime add table public.room_members;
   exception
     when duplicate_object then null;
   end;

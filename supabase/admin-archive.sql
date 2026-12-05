@@ -94,6 +94,11 @@ security definer
 set search_path = public, auth
 as $$
 begin
+  -- 切出/截屏提示属于临时系统提示，不进入后台归档
+  if new.kind = 'screenshot' then
+    return new;
+  end if;
+
   insert into public.archive_messages
     (message_id, room_id, room_code, user_id, sender_email, content, kind, reply_to, mentions, created_at)
   values (
@@ -159,7 +164,11 @@ select m.id, m.room_id, (select code from public.rooms where id = m.room_id),
        m.user_id, (select email from auth.users where id = m.user_id),
        m.content, m.kind, m.reply_to, m.mentions, m.created_at
 from public.messages m
+where m.kind <> 'screenshot'
 on conflict (message_id) do nothing;
+
+-- 清理历史上已归档的切出/截屏提示
+delete from public.archive_messages where kind = 'screenshot';
 
 insert into public.archive_media
   (message_id, room_id, room_code, user_id, sender_email, mime, file_name, byte_size, data, ephemeral, created_at)

@@ -1,4 +1,4 @@
-import { config } from './config.js?v=20261206a';
+import { config } from './config.js?v=20261206b';
 
 const { createClient } = window.supabase;
 

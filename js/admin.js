@@ -1,4 +1,4 @@
-import { config } from './config.js?v=20261206a';
+import { config } from './config.js?v=20261206b';
 import { supabase } from './supabase-client.js';
 
 const $ = (sel) => document.querySelector(sel);

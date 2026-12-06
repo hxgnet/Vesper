@@ -1,4 +1,4 @@
-import { config } from './config.js?v=20261206a';
+import { config } from './config.js?v=20261206b';
 import { RoomStore } from './store.js';
 
 const THEME_KEY = 'vesper.theme';
@@ -1017,9 +1017,15 @@ function applyDownloadLinks() {
   [els.downApkAuth, els.downApkLobby].forEach((el) => {
     if (el) el.href = config.apkUrl;
   });
+  let host = '网页版';
+  try {
+    host = '网页版 ' + new URL(config.webUrl).host + new URL(config.webUrl).pathname.replace(/\/$/, '');
+  } catch (_) {}
   [els.downWebAuth, els.downWebLobby].forEach((el) => {
-    if (el) el.href = config.webUrl;
+    if (!el) return;
+    el.href = config.webUrl;
   });
+  if (els.downWebAuth) els.downWebAuth.textContent = host;
 }
 
 /* ---------- 启动 ---------- */
